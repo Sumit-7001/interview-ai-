@@ -38,6 +38,7 @@ import {
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import FAQItem from '../components/FAQItem';
+import mockWebcamFeed from '../assets/mock_webcam_feed.jpg';
 
 const LandingPage = () => {
   const [activeFaqCategory, setActiveFaqCategory] = useState('All');
@@ -496,9 +497,9 @@ const LandingPage = () => {
               <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-midnight-border relative shadow-premium flex items-center justify-center">
                 {/* Real Candidate Webcam Photo */}
                 <img 
-                  src="/mock_webcam_feed.jpg" 
+                  src={mockWebcamFeed} 
                   alt="Candidate webcam feed"
-                  className="w-full h-full object-cover transform -scale-x-100"
+                  className="w-full h-full object-cover"
                 />
                 
                 {/* Crosshair Target Scan Overlay */}
