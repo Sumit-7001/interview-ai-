@@ -9,6 +9,13 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "9a8b7c6d5e4f3g2h1i0j_interview_ai_secret_key_2026"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
 
+    # Optional password recovery via SMTP with STARTTLS
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+
     # Database
     MONGODB_URL: str = "mongodb://localhost:27017"
     DATABASE_NAME: str = "interview_ai"

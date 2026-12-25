@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { roles } from '../data/jobRoles';
+import { useState, useEffect } from 'react';
 import {
   FileText,
   Upload,
@@ -12,8 +14,19 @@ import {
   TrendingUp,
   XCircle,
   Lightbulb,
-  BarChart3
+  BarChart3,
+  X
 } from 'lucide-react';
+import {
+  Attachment,
+  AttachmentMedia,
+  AttachmentContent,
+  AttachmentTitle,
+  AttachmentDescription,
+  AttachmentActions,
+  AttachmentAction,
+} from '@/components/ui/attachment';
+import { Spinner } from '@/components/ui/spinner';
 import Sidebar from '../components/Sidebar';
 import { useAlert } from '../context/AlertContext';
 import API from '../services/api';
@@ -63,26 +76,54 @@ const ResumePage = () => {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState({ text: '', type: '' });
 
-  const fetchResume = async () => {
-    try {
-      const res = await API.get('/api/resume');
-      setResume(res.data);
-    } catch (err) {
-      if (err.response?.status !== 404) {
-        toast.error('Failed to retrieve resume details.', 'Network Error');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { state } = useLocation();
+  const [role, setRole] = useState(roles[0]);
+  const [working, setWorking] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const busy = working || uploading;
+  const setup = state?.setup;
 
   useEffect(() => {
-    fetchResume();
-  }, []);
+    const controller = new AbortController();
+    API.get('/api/resume', { signal: controller.signal }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      setResume(data);
+      setRole(setup?.role || data?.ats_role || roles[0]);
+    }).catch(() => {
+      if (!controller.signal.aborted) setLoadError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [setup]);
+
+  async function scoreResume() {
+    if (busy) return;
+    setWorking(true);
+    try {
+      const { data } = await API.post('/api/resume/analyze-ats', null, { params: { role } });
+      setResume(previous => ({
+        ...previous, ats_role: role, ats_score: data.score, ats_summary: data.summary,
+        ats_matched_keywords: data.matched_keywords, ats_missing_keywords: data.missing_keywords,
+        ats_suggestions: data.suggestions, ats_section_scores: data.section_scores,
+      }));
+      setMessage({ type: 'success', text: 'Score updated for ' + role + '.' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.response?.data?.detail || 'Could not update score. Try again.' });
+    } finally {
+      setWorking(false);
+    }
+  }
 
   const handleFileChange = (e) => {
     if (e.target.files && e.target.files[0]) {
       const selectedFile = e.target.files[0];
+      e.target.value = '';
+      if (!selectedFile.size || selectedFile.size > 5 * 1024 * 1024) {
+        setMessage({ text: 'Choose a non-empty file up to 5 MB.', type: 'error' });
+        setFile(null);
+        return;
+      }
       const ext = selectedFile.name.split('.').pop().toLowerCase();
       if (!['pdf', 'docx', 'txt'].includes(ext)) {
         toast.warning('Unsupported format. Please select PDF, DOCX, or TXT.', 'File Type Notice');
@@ -98,6 +139,7 @@ const ResumePage = () => {
 
   const handleUpload = async (e) => {
     e.preventDefault();
+    if (busy) return;
     if (!file) {
       toast.warning('Please select a resume file first.', 'No File Selected');
       return;
@@ -115,9 +157,10 @@ const ResumePage = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setResume(res.data);
+      setRole(setup?.role || res.data.ats_role || roles[0]);
       setFile(null);
-      setMessage({ text: 'Resume uploaded and ATS analysis complete!', type: 'success' });
-      toast.success('Resume analyzed successfully! ATS score & targeted questions generated.', 'Analysis Complete');
+      setMessage({ text: res.data.ats_score == null ? 'Resume uploaded. Scoring is unavailable.' : 'Resume uploaded and scored.', type: 'success' });
+      toast.success('Your resume is ready for practice.', 'Analysis Complete');
     } catch (err) {
       const errMsg = err.response?.data?.detail || 'Failed to upload and parse resume.';
       setMessage({ text: errMsg, type: 'error' });
@@ -135,7 +178,8 @@ const ResumePage = () => {
       cancelText: 'Keep Resume',
       type: 'danger'
     });
-    if (!confirmed) return;
+    if (!confirmed || busy) return;
+    setWorking(true);
 
     try {
       await API.delete('/api/resume');
@@ -146,9 +190,19 @@ const ResumePage = () => {
       console.error('Failed to delete resume:', err);
       setMessage({ text: 'Failed to delete resume from server. Please try again.', type: 'error' });
       toast.error('Failed to delete resume from server. Please try again.', 'Error');
+    } finally {
+      setWorking(false);
     }
   };
 
+
+  if (loadError) return (
+    <main className="min-h-screen grid place-content-center gap-4 bg-cream">
+      <p role="alert">Couldn’t load your resume.</p>
+      <button className="action action-blue" onClick={() => window.location.reload()}>Retry</button>
+      <Link to="/dashboard">Back to dashboard</Link>
+    </main>
+  );
 
   if (loading) {
     return (
@@ -201,26 +255,47 @@ const ResumePage = () => {
               </h3>
 
               <form onSubmit={handleUpload} className="flex flex-col gap-4">
-                <div className="border-2 border-dashed border-cream-border/80 rounded-xl p-8 text-center bg-cream/10 hover:border-primary hover:bg-primary/5 transition-all cursor-pointer relative">
-                  <input
-                    type="file"
-                    accept=".pdf,.docx,.txt"
-                    onChange={handleFileChange}
-                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                    id="resume-file-input"
-                  />
-                  <div className="flex flex-col items-center gap-2 text-gray-500">
-                    <FileText size={32} className="text-primary/30" />
-                    <span className="text-xs font-semibold text-midnight">
-                      {file ? file.name : 'Select Resume File'}
-                    </span>
-                    <span className="text-[10px] text-gray-400">PDF, DOCX, TXT up to 5MB</span>
+                {!file ? (
+                  <div className="border-2 border-dashed border-cream-border/80 rounded-xl p-8 text-center bg-cream/10 hover:border-primary hover:bg-primary/5 transition-all cursor-pointer relative">
+                    <input
+                      type="file"
+                      accept=".pdf,.docx,.txt"
+                      onChange={handleFileChange}
+                      className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                      id="resume-file-input"
+                    />
+                    <div className="flex flex-col items-center gap-2 text-gray-500">
+                      <FileText size={32} className="text-primary/30" />
+                      <span className="text-xs font-semibold text-midnight">
+                        Select Resume File
+                      </span>
+                      <span className="text-[10px] text-gray-400">PDF, DOCX, TXT up to 5MB</span>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <Attachment state={uploading ? "uploading" : "done"} className="w-full">
+                    <AttachmentMedia>
+                      {uploading ? <Spinner /> : <FileText className="text-primary" />}
+                    </AttachmentMedia>
+                    <AttachmentContent>
+                      <AttachmentTitle>{file.name}</AttachmentTitle>
+                      <AttachmentDescription>
+                        {(file.size / (1024 * 1024)).toFixed(2)} MB · {uploading ? 'Analyzing ATS...' : 'Ready to analyze'}
+                      </AttachmentDescription>
+                    </AttachmentContent>
+                    {!uploading && (
+                      <AttachmentActions>
+                        <AttachmentAction aria-label="Remove selected file" onClick={() => setFile(null)}>
+                          <X size={14} />
+                        </AttachmentAction>
+                      </AttachmentActions>
+                    )}
+                  </Attachment>
+                )}
 
                 <button
                   type="submit"
-                  disabled={!file || uploading}
+                  disabled={!file || busy}
                   className="btn-primary w-full py-2.5 text-xs font-semibold disabled:opacity-50"
                 >
                   {uploading ? (
@@ -234,7 +309,7 @@ const ResumePage = () => {
             </div>
 
             <div className="glass-card p-5 border border-cream-border/60 text-xs text-gray-500 leading-relaxed bg-cream/40">
-              🔒 <b>Privacy:</b> We extract text to personalize interview questions. Files are stored securely and can be deleted anytime.
+              🔒 <b>Privacy:</b> We extract text to personalize interview questions. You can delete the extracted resume data from this page.
             </div>
           </div>
 
@@ -242,28 +317,46 @@ const ResumePage = () => {
           <div className="lg:col-span-2">
             {resume ? (
               <div className="flex flex-col gap-6">
-                {/* File header */}
-                <div className="glass-card p-6 border border-cream-border/60">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-primary/10 text-primary rounded-xl border border-primary/20">
-                        <FileText size={22} />
-                      </div>
-                      <div>
-                        <h3 className="font-display font-bold text-lg text-midnight">{resume.filename}</h3>
-                        <span className="text-xs text-gray-400">
-                          Uploaded {new Date(resume.uploaded_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      onClick={handleDelete}
-                      className="text-red-500 hover:text-red-700 hover:bg-red-50 p-2 rounded-xl border border-transparent hover:border-red-100 transition-colors"
-                      title="Delete resume"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
+                {/* File header using shadcn Attachment */}
+                <div className="glass-card p-4 border border-cream-border/60">
+                  <Attachment state="done" className="w-full border-none shadow-none bg-transparent">
+                    <AttachmentMedia>
+                      <FileText size={22} className="text-primary" />
+                    </AttachmentMedia>
+                    <AttachmentContent>
+                      <AttachmentTitle className="text-base font-bold text-midnight">{resume.filename}</AttachmentTitle>
+                      <AttachmentDescription>
+                        Uploaded {new Date(resume.uploaded_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}
+                      </AttachmentDescription>
+                    </AttachmentContent>
+                    <AttachmentActions>
+                      <AttachmentAction
+                        disabled={busy} onClick={handleDelete}
+                        className="text-red-500 hover:text-red-700 hover:bg-red-50 p-2"
+                        title="Delete resume"
+                        aria-label="Delete resume"
+                      >
+                        <Trash2 size={16} />
+                      </AttachmentAction>
+                    </AttachmentActions>
+                  </Attachment>
+                </div>
+
+                <div className="glass-card p-5 flex flex-wrap items-end gap-3">
+                  {resume.ats_score != null && <>
+                    <label className="flex flex-col flex-1 text-xs font-semibold gap-2">
+                      Target role
+                      <select className="border rounded-xl p-3 text-sm bg-white" value={role}
+                        disabled={busy} onChange={event => setRole(event.target.value)}>
+                        {[...new Set([...roles, role])].map(title => <option key={title}>{title}</option>)}
+                      </select>
+                    </label>
+                    <button className="action action-ink" disabled={busy} onClick={scoreResume}>Update score</button>
+                  </>}
+                  {!busy && <Link className="action action-blue" to="/interview/new"
+                    state={{ role, ...setup, type: 'Resume-Based' }}>
+                    {setup ? 'Continue setup' : 'Practice with resume'}
+                  </Link>}
                 </div>
 
                 {/* ATS Score Card */}
@@ -271,7 +364,7 @@ const ResumePage = () => {
                   <div className="glass-card p-6 border border-cream-border/60">
                     <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-6 flex items-center gap-1.5">
                       <Target size={14} className="text-primary" />
-                      <span>ATS Compatibility Score</span>
+                      <span>ATS Compatibility Score{resume.ats_role && ' · ' + resume.ats_role}</span>
                     </h4>
 
                     <div className="flex flex-col md:flex-row gap-8 items-start">
@@ -385,6 +478,7 @@ const ResumePage = () => {
                     <span>Extracted Tech Skills</span>
                   </h4>
                   <div className="flex flex-wrap gap-2">
+                    {!resume.skills?.length && <span className="text-sm text-gray-500">No entries detected.</span>}
                     {resume.skills && resume.skills.map((skill, idx) => (
                       <span key={idx} className="bg-primary/5 text-primary border border-primary/10 px-2.5 py-1 rounded-lg text-xs font-medium">
                         {skill}
@@ -401,7 +495,8 @@ const ResumePage = () => {
                       <span>Parsed Experience</span>
                     </h4>
                     <div className="flex flex-col gap-2">
-                      {resume.experience && resume.experience.map((exp, idx) => (
+                      {!resume.experience?.length && <span className="text-sm text-gray-500">No entries detected.</span>}
+                    {resume.experience && resume.experience.map((exp, idx) => (
                         <div key={idx} className="bg-cream/40 p-3 rounded-xl border border-cream-border/50 text-xs text-midnight">
                           {exp.description}
                         </div>
@@ -415,7 +510,8 @@ const ResumePage = () => {
                       <span>Academic Background</span>
                     </h4>
                     <div className="flex flex-col gap-2">
-                      {resume.education && resume.education.map((edu, idx) => (
+                      {!resume.education?.length && <span className="text-sm text-gray-500">No entries detected.</span>}
+                    {resume.education && resume.education.map((edu, idx) => (
                         <div key={idx} className="bg-cream/40 p-3 rounded-xl border border-cream-border/50 text-xs text-midnight">
                           {edu.description}
                         </div>

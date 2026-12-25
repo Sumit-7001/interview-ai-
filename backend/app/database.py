@@ -16,9 +16,10 @@ def get_database():
 def connect_db():
     db_instance.client = AsyncIOMotorClient(settings.MONGODB_URL)
     db_instance.db = db_instance.client[settings.DATABASE_NAME]
-    print(f"Connected to MongoDB: {settings.MONGODB_URL}/{settings.DATABASE_NAME}")
+
 
 def disconnect_db():
     if db_instance.client:
         db_instance.client.close()
-        print("Disconnected from MongoDB.")
+        db_instance.client = None
+        db_instance.db = None

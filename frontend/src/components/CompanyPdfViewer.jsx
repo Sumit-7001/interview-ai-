@@ -16,7 +16,6 @@ import {
 
 const CompanyPdfViewer = ({ 
   company, 
-  domainName = 'React / Frontend Developer',
   onSelectCompany 
 }) => {
   const [currentPage, setCurrentPage] = useState(1);
@@ -24,18 +23,6 @@ const CompanyPdfViewer = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pageInput, setPageInput] = useState('1');
   const containerRef = useRef(null);
-
-  // When company changes, reset page and zoom to initial state
-  useEffect(() => {
-    setCurrentPage(1);
-    setPageInput('1');
-    setZoom(100);
-  }, [company?.id, company?.pdfUrl]);
-
-  // Sync pageInput with currentPage
-  useEffect(() => {
-    setPageInput(currentPage.toString());
-  }, [currentPage]);
 
   // Fullscreen change listener
   useEffect(() => {
@@ -57,11 +44,13 @@ const CompanyPdfViewer = ({
   const totalPages = company?.pageCount || 1;
 
   const handlePrevPage = () => {
-    setCurrentPage(prev => Math.max(1, prev - 1));
+    setCurrentPage(currentPage - 1);
+    setPageInput(String(currentPage - 1));
   };
 
   const handleNextPage = () => {
-    setCurrentPage(prev => Math.min(totalPages, prev + 1));
+    setCurrentPage(currentPage + 1);
+    setPageInput(String(currentPage + 1));
   };
 
   const handlePageInputChange = (e) => {
@@ -72,6 +61,7 @@ const CompanyPdfViewer = ({
     const val = parseInt(pageInput, 10);
     if (!isNaN(val) && val >= 1 && val <= totalPages) {
       setCurrentPage(val);
+      setPageInput(String(val));
     } else {
       setPageInput(currentPage.toString());
     }
@@ -138,7 +128,7 @@ const CompanyPdfViewer = ({
             <button
               key={cid}
               onClick={() => onSelectCompany && onSelectCompany(cid)}
-              className="px-3.5 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold border border-purple-200/80 transition-colors capitalize cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold border border-blue-200/80 transition-colors capitalize cursor-pointer"
             >
               View {cid === 'tcs' ? 'TCS' : cid} PDF
             </button>
@@ -164,7 +154,7 @@ const CompanyPdfViewer = ({
       }`}>
         {/* Title and Metadata */}
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-purple-100 flex items-center justify-center text-purple-600 shrink-0 shadow-xs">
+          <div className="w-11 h-11 rounded-2xl bg-blue-100 flex items-center justify-center text-blue-600 shrink-0 shadow-xs">
             <FileText size={22} />
           </div>
           <div className="min-w-0">
@@ -174,10 +164,10 @@ const CompanyPdfViewer = ({
               }`}>
                 {company.pdfTitle || `${company.name} Interview Questions`}
               </h2>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-purple-100 text-purple-700 shrink-0">
-                <CheckCircle2 size={12} className="text-purple-600" />
+              {company.pageCount && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-100 text-blue-700 shrink-0">
+                <CheckCircle2 size={12} className="text-blue-600" />
                 {totalPages} {totalPages === 1 ? 'Page' : 'Pages'}
-              </span>
+              </span>}
             </div>
             <p className={`text-xs mt-0.5 truncate ${isFullscreen ? 'text-slate-400' : 'text-slate-500'}`}>
               File: <span className="font-medium text-slate-700">{company.fileName}</span> &bull; {company.name} Technical Questions
@@ -193,7 +183,7 @@ const CompanyPdfViewer = ({
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
               isFullscreen 
                 ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-white' 
-                : 'border-slate-200 text-slate-700 hover:text-purple-700 hover:border-purple-300 hover:bg-purple-50/50'
+                : 'border-slate-200 text-slate-700 hover:text-blue-700 hover:border-blue-300 hover:bg-blue-50/50'
             }`}
           >
             {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
@@ -208,7 +198,7 @@ const CompanyPdfViewer = ({
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
               isFullscreen 
                 ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-white' 
-                : 'border-slate-200 text-slate-700 hover:text-purple-700 hover:border-purple-300 hover:bg-purple-50/50'
+                : 'border-slate-200 text-slate-700 hover:text-blue-700 hover:border-blue-300 hover:bg-blue-50/50'
             }`}
           >
             <ExternalLink size={14} />
@@ -219,7 +209,7 @@ const CompanyPdfViewer = ({
             href={company.pdfUrl} 
             download={company.fileName}
             title={`Download ${company.fileName}`}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#6366F1] hover:bg-[#4F46E5] text-white text-xs font-semibold shadow-xs hover:shadow transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-semibold shadow-xs hover:shadow transition-all cursor-pointer"
           >
             <Download size={14} />
             <span>Download PDF</span>
@@ -232,7 +222,7 @@ const CompanyPdfViewer = ({
         isFullscreen ? 'bg-slate-800/90 text-slate-200 border border-slate-700' : 'bg-slate-50 border border-slate-200/80 text-slate-700'
       }`}>
         {/* Page Navigation */}
-        <div className="flex items-center gap-1.5">
+        {company.pageCount && <div className="flex items-center gap-1.5">
           <span className="text-xs font-medium text-slate-500 mr-1 hidden sm:inline">Page</span>
           <button
             onClick={handlePrevPage}
@@ -265,7 +255,7 @@ const CompanyPdfViewer = ({
           >
             <ChevronRight size={16} />
           </button>
-        </div>
+        </div>}
 
         {/* Zoom Controls */}
         <div className="flex items-center gap-1.5">

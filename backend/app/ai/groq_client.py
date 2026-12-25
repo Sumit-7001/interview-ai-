@@ -76,6 +76,7 @@ class GroqClient:
         model: str,
         audio_bytes: bytes,
         filename: str = "audio.wav",
+        content_type: str = "audio/wav",
     ) -> Optional[str]:
         """Transcribe audio using Groq Whisper."""
         if not settings.GROQ_API_KEY:
@@ -83,7 +84,7 @@ class GroqClient:
             return None
 
         try:
-            files = {"file": (filename, audio_bytes, "audio/wav")}
+            files = {"file": (filename, audio_bytes, content_type)}
             data = {"model": model or settings.GROQ_WHISPER_MODEL}
 
             async with httpx.AsyncClient(timeout=60.0) as client:

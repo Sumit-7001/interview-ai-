@@ -1,13 +1,14 @@
-from datetime import datetime
-from pydantic import BaseModel, Field
-from typing import List, Dict, Any, Optional
+from datetime import datetime, timezone
+from app.config import settings
+from pydantic import field_serializer, BaseModel, Field
+from typing import Literal, List, Dict, Any, Optional
 
 class InterviewCreate(BaseModel):
-    role: str = Field(..., example="Software Engineer")
-    experience_level: str = Field(..., example="Mid")  # Entry, Mid, Senior
-    interview_type: str = Field(..., example="Technical")  # Technical, HR, Behavioral, Resume-Based, Mixed
-    company_domain: Optional[str] = Field(None, example="TCS NQT / Digital")
-    focus_question: Optional[str] = Field(None, example="Can you describe your basic computer skills and analytical toolkit?")
+    role: str = Field(..., max_length=100, example="Software Engineer")
+    experience_level: Literal["Entry", "Mid", "Senior"] = Field(..., example="Mid")  # Entry, Mid, Senior
+    interview_type: Literal["Technical", "HR", "Behavioral", "Resume-Based", "Mixed"] = Field(..., example="Technical")  # Technical, HR, Behavioral, Resume-Based, Mixed
+    company_domain: Optional[str] = Field(None, max_length=150, example="TCS NQT / Digital")
+    focus_question: Optional[str] = Field(None, max_length=2000, example="Can you describe your basic computer skills and analytical toolkit?")
 
 class QuestionOut(BaseModel):
     id: int
@@ -31,10 +32,19 @@ class InterviewOut(BaseModel):
     created_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     questions: List[QuestionOut]
+    max_questions: int = Field(default_factory=lambda: settings.MAX_INTERVIEW_QUESTIONS)
+    current_topic: Optional[str] = None
+    difficulty: Optional[str] = None
     overall_score: Optional[float] = None
     scores_breakdown: Optional[Dict[str, float]] = None
     feedback: Optional[Dict[str, Any]] = None
     duration_seconds: Optional[int] = None
+
+    @field_serializer("created_at", "completed_at")
+    def utc_timestamp(self, value):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
     class Config:
         from_attributes = True
@@ -43,7 +53,7 @@ class EmotionRequest(BaseModel):
     frame: str  # Base64 string of webcam snapshot
 
 class EmotionResponse(BaseModel):
-    dominant_emotion: str
+    dominant_emotion: Optional[str] = None
     emotion_probabilities: Dict[str, float]
     eyes_detected: Optional[bool] = None
     eye_contact_score: Optional[float] = None

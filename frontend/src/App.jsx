@@ -1,81 +1,96 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { lazy, Suspense, useLayoutEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { AuthProvider } from './context/AuthProvider';
+import { useAuth } from './context/AuthContext';
 import { AlertProvider } from './context/AlertContext';
 
 // Pages
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
-import Dashboard from './pages/Dashboard';
-import ResumePage from './pages/ResumePage';
-import InterviewHistory from './pages/InterviewHistory';
-import InterviewRoom from './pages/InterviewRoom';
-import ReportPage from './pages/ReportPage';
-import QuestionBank from './pages/QuestionBank';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const ResumePage = lazy(() => import('./pages/ResumePage'));
+const InterviewHistory = lazy(() => import('./pages/InterviewHistory'));
+const InterviewSetup = lazy(() => import('./components/InterviewSetup'));
+const InterviewRoom = lazy(() => import('./pages/InterviewRoom'));
+const ReportPage = lazy(() => import('./pages/ReportPage'));
+const QuestionBank = lazy(() => import('./pages/QuestionBank'));
+const AttachmentDemo = lazy(() => import('./components/AttachmentDemo'));
+
+function PageLoading() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-cream" role="status">
+      <span className="sr-only">Loading page</span>
+      <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
+}
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    if (!window.location.hash) window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
 
 // Private Route Wrapper
 const PrivateRoute = ({ children }) => {
-  const { user, loading } = useAuth();
+  const { pathname, search, hash, state } = useLocation();
+  const { user, loading, expired } = useAuth();
   
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-cream">
-        <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoading />;
   
-  return user ? children : <Navigate to="/login" replace />;
+  const redirect = { returnTo: pathname + search + hash, setup: state };
+  return user ? children : <Navigate to={expired ? '/login?expired=true' : '/login'} state={redirect} replace />;
 };
 
 // Public Only Route Wrapper (prevents logged in users from seeing login/register pages)
 const PublicRoute = ({ children }) => {
+  const { state } = useLocation();
   const { user, loading } = useAuth();
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-cream">
-        <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
+  if (loading) return <PageLoading />;
+
+  if (!user) return children;
+  if (state?.questionId) return <Navigate to="/question-bank" state={state} replace />;
+  if (typeof state?.returnTo === 'string' && /^\/(?:dashboard|history|resume|interview\/[\w-]+|reports\/[\w-]+)(?:[?#]|$)/.test(state.returnTo)) {
+    return <Navigate to={state.returnTo} state={state.setup} replace />;
   }
-
-  return user ? <Navigate to="/dashboard" replace /> : children;
+  return <Navigate to="/dashboard" replace />;
 };
-
-// Title capitalization helper injection for String proto
-if (!String.prototype.title) {
-  String.prototype.title = function () {
-    return this.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
-  };
-}
 
 function App() {
   return (
     <Router>
       <AuthProvider>
         <AlertProvider>
-          <Routes>
-            {/* Public Landing Marketing Page */}
-            <Route path="/" element={<LandingPage />} />
-            
-            {/* Public Auth Routes */}
-            <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
-            <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
-            
-            {/* Protected Candidate Dashboard & Operations */}
-            <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
-            <Route path="/question-bank" element={<QuestionBank />} />
-            <Route path="/questions" element={<Navigate to="/question-bank" replace />} />
-            <Route path="/resume" element={<PrivateRoute><ResumePage /></PrivateRoute>} />
-            <Route path="/history" element={<PrivateRoute><InterviewHistory /></PrivateRoute>} />
-            <Route path="/interview/:id" element={<PrivateRoute><InterviewRoom /></PrivateRoute>} />
-            <Route path="/reports/:id" element={<PrivateRoute><ReportPage /></PrivateRoute>} />
-            
-            {/* Fallback to marketing home */}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <Suspense fallback={<PageLoading />}>
+            <ScrollToTop />
+            <Routes>
+              {/* Public Landing Marketing Page */}
+              <Route path="/" element={<LandingPage />} />
+
+              {/* Public Auth Routes */}
+              <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
+              <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
+
+              {/* Protected Candidate Dashboard & Operations */}
+              <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
+              <Route path="/question-bank" element={<QuestionBank />} />
+              <Route path="/questions" element={<Navigate to="/question-bank" replace />} />
+              <Route path="/attachment" element={<AttachmentDemo />} />
+              <Route path="/attachment-demo" element={<AttachmentDemo />} />
+              <Route path="/resume" element={<PrivateRoute><ResumePage /></PrivateRoute>} />
+              <Route path="/history" element={<PrivateRoute><InterviewHistory /></PrivateRoute>} />
+              <Route path="/interview/new" element={<PrivateRoute><InterviewSetup /></PrivateRoute>} />
+              <Route path="/interview/:id" element={<PrivateRoute><InterviewRoom /></PrivateRoute>} />
+              <Route path="/reports/:id" element={<PrivateRoute><ReportPage /></PrivateRoute>} />
+
+              {/* Fallback to marketing home */}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </AlertProvider>
       </AuthProvider>
     </Router>

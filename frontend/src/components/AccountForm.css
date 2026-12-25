@@ -1,0 +1,51 @@
+.account-sky { display: grid; min-height: 100dvh; place-items: center; padding: 35px 16px; color: #101932; }
+.account-card {
+  background: #fff;
+  width: min(100%, 455px);
+  min-width: 0;
+  border-radius: 26px;
+  box-shadow: 0 0 0 7px #ffffff6b, 0 17px 65px #23386626;
+  padding: 34px 38px;
+  text-align: center;
+  font-size: 14px;
+  letter-spacing: -.018em;
+}
+.account-card h1 { font-size: 32px; font-weight: 620; margin: 22px auto 4px; letter-spacing: -.055em; line-height: 1.18; }
+.account-card p { color: #52627a; }
+.account-card p a { color: var(--color-primary); font-weight: 600; }
+.account-card p a:hover { text-decoration: underline; }
+.account-card [role=alert] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  margin-top: 18px;
+  border-radius: 12px;
+  background: #fff1f2;
+  color: #972438;
+  text-align: left;
+}
+.account-card [role=alert] svg { flex:none; }
+.account-card form { display: grid; gap: 15px; margin: 24px 0 20px; text-align: left; }
+.account-names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.account-field { font-weight: 540; min-width: 0; }
+.account-field > div { position: relative; margin-top: 6px; }
+.account-field input {
+  width: 100%;
+  border: 1px solid #d5dfea;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 430;
+  padding: 11px 14px;
+}
+.account-field input:focus { outline: 3px solid #e3edff; border-color: var(--color-primary); }
+.account-field input:has(+ button) { padding-right: 44px; }
+.account-field button { position: absolute; inset: 0 2px 0 auto; width: 42px; display: grid; place-items: center; color: #566680; }
+.account-consent { display: flex; align-items: start; gap: 9px; cursor: pointer; font-size: 13px; color: #42536a; }
+.account-consent input { flex: none; width: 16px; height: 16px; margin-top: 2px; accent-color: var(--color-primary); }
+.account-card .action { margin-top: 5px; min-height: 48px; }
+@media (max-width: 520px) {
+  .account-card { padding: 26px 20px; }
+  .account-card h1 { font-size: 27px; }
+  .account-field input { font-size: 16px; }
+}

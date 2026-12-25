@@ -1,19 +1,21 @@
-import os
+import asyncio
 import json
 import logging
+import os
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Body, status
+from pathlib import Path
+from uuid import uuid4
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from bson import ObjectId
 from typing import List, Optional
 from app.database import get_database
 from app.config import settings
-from app.schemas.interview import InterviewCreate, InterviewOut, QuestionOut, EmotionRequest, EmotionResponse
+from app.schemas.interview import InterviewCreate, InterviewOut, EmotionRequest, EmotionResponse
 from app.services.auth_service import get_current_user
 from app.ai.emotion_service import analyze_emotion
 from app.ai.speech_service import transcribe_audio_hf
-from app.ai.question_generator import generate_questions
-from app.ai.answer_evaluator import evaluate_answer
 from app.ai.interview_scorer import calculate_final_score
 from app.ai.resume_parser import get_or_create_resume_context
 from app.ai.interview_engine import (
@@ -41,11 +43,20 @@ async def create_interview(
 ):
     db = get_database()
     
+    if not payload.role.strip():
+        raise HTTPException(status_code=422, detail="Enter a job title.")
+    payload.role = payload.role.strip()
+    if payload.interview_type == "Resume-Based" and not await db["resumes"].find_one(
+        {"user_id": ObjectId(current_user["id"])}, {"_id": 1}
+    ):
+        raise HTTPException(status_code=422, detail="Upload a resume to start a resume-based interview.")
+
     # Load structured resume context for candidate
     resume_context = await get_or_create_resume_context(current_user["id"], db)
     company_domain = payload.company_domain
     
     # Generate dynamic opening question from candidate's resume or domain
+    opening_res = None
     try:
         opening_res = await generate_opening_question(
             role=payload.role,
@@ -82,8 +93,10 @@ async def create_interview(
         "current_topic": current_topic,
         "turns_on_topic": 1,
         "topics_discussed": [current_topic],
-        "difficulty": "medium",
+        "difficulty": {"Entry": "easy", "Senior": "hard"}.get(payload.experience_level, "medium"),
         "status": "active",
+        "max_questions": settings.MAX_INTERVIEW_QUESTIONS,
+        "opening_type": opening_res.get("question_type") if opening_res else "opening",
         "created_at": datetime.utcnow(),
         "completed_at": None,
         "questions": db_questions,
@@ -125,64 +138,93 @@ async def get_interview(id: str, current_user: dict = Depends(get_current_user))
 async def answer_question(
     id: str,
     question_id: int = Form(...),
-    eye_contact_score: float = Form(...),
-    emotion_summary_json: str = Form(...),
-    audio: UploadFile = File(...),
+    eye_contact_score: Optional[float] = Form(None, ge=0, le=100),
+    emotion_summary_json: Optional[str] = Form(None),
+    audio: Optional[UploadFile] = File(None),
     browser_transcript: Optional[str] = Form(None),
     current_user: dict = Depends(get_current_user)
 ):
+    try:
+        emotion = json.loads(emotion_summary_json) if emotion_summary_json else None
+    except ValueError:
+        emotion = None
+    return await submit_answer(
+        id, current_user, question_id, browser_transcript,
+        await audio.read(MAX_AUDIO_BYTES + 1) if audio else None, emotion, eye_contact_score,
+    )
+
+
+MAX_AUDIO_BYTES = 12 * 1024 * 1024
+
+
+def audio_extension(data):
+    """Keep the actual container when a browser cannot decode its recording to WAV."""
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return ".wav"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return ".webm"
+    if data[4:8] == b"ftyp":
+        return ".mp4"
+    if data.startswith(b"OggS"):
+        return ".ogg"
+    raise HTTPException(status_code=422, detail="Unsupported recording. Submit the transcript as text or record again.")
+
+
+async def submit_answer(id, current_user, question_id, transcript, audio_bytes, emotion, eye_contact_score):
+    """Score and persist one turn for both HTTP and live interviews."""
     db = get_database()
-    if not ObjectId.is_valid(id):
-        raise HTTPException(status_code=400, detail="Invalid interview ID format.")
-        
-    interview = await db["interviews"].find_one({"_id": ObjectId(id), "user_id": ObjectId(current_user["id"])})
-    if not interview:
-        raise HTTPException(status_code=404, detail="Interview session not found.")
-        
-    if interview.get("status") == "completed":
-        raise HTTPException(status_code=400, detail="Interview session is already completed.")
-        
-    # Check if question exists
-    target_q = None
-    for q in interview["questions"]:
-        if q["id"] == question_id:
-            target_q = q
-            break
-            
-    if not target_q:
-        raise HTTPException(status_code=400, detail="Question number does not exist in this session.")
-        
-    # Parse emotion summary safely
+    interview = await get_interview(id, current_user)
+    questions = interview["questions"]
+    target_q = next((q for q in questions if q.get("answer_text") is None), None)
+    if interview["status"] != "active" or not target_q or target_q["id"] != question_id:
+        raise HTTPException(status_code=409, detail="The current question changed. Reload the interview.")
+
+    if len(audio_bytes or b"") > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Recording too large. Use a shorter answer or submit text.")
+    answer_text = (transcript or "").strip()
+    audio_path = None
+    if audio_bytes:
+        suffix = audio_extension(audio_bytes)
+        audio_path = Path(AUDIO_UPLOAD_DIR) / f"{interview['_id']}_q{question_id}_{uuid4().hex}{suffix}"
+    saved = False
     try:
-        emotion_summary = json.loads(emotion_summary_json)
-        if not isinstance(emotion_summary, dict):
-            emotion_summary = {"neutral": 100.0}
-    except Exception:
-        emotion_summary = {"neutral": 100.0}
-        
-    # Save audio file
-    filename = f"{id}_q{question_id}_{int(datetime.utcnow().timestamp())}.wav"
-    audio_path = os.path.join(AUDIO_UPLOAD_DIR, filename)
-    try:
-        audio_bytes = await audio.read()
-        if not audio_bytes:
-            raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
-        with open(audio_path, "wb") as f:
-            f.write(audio_bytes)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to write audio file: {e}")
-        raise HTTPException(status_code=500, detail="Failed to save audio file.")
-        
-    # 1. Transcribe via HuggingFace Whisper (with smart fallback)
-    answer_text = await transcribe_audio_hf(audio_path, target_q["question_text"], browser_transcript)
-    
-    # 2. Analyze voice characteristics (Librosa — unchanged)
-    voice_metrics = await analyze_voice(audio_path)
-    
-    # 3. Dynamic evaluation and counter-question generation
-    resume_context = await get_or_create_resume_context(current_user["id"], db)
+        voice_metrics = emotion_summary = None
+        if audio_path:
+            if isinstance(emotion, dict):
+                emotion_summary = {key: value for key, value in emotion.items()
+                                   if key in {"neutral", "happy", "surprise", "sad", "angry", "disgust", "fear", "contempt"}
+                                   and isinstance(value, (int, float)) and 0 <= value <= 100} or None
+            await run_in_threadpool(audio_path.write_bytes, audio_bytes)
+            if not answer_text:
+                try:
+                    spoken = await asyncio.wait_for(transcribe_audio_hf(str(audio_path)), timeout=40)
+                    answer_text = (spoken or "").strip()
+                except (asyncio.TimeoutError, ValueError, OSError) as exc:
+                    raise HTTPException(status_code=422, detail="Transcription unavailable. Add your transcript or retry.") from exc
+            if answer_text:
+                voice_metrics = await analyze_voice(str(audio_path), answer_text)
+        else:
+            eye_contact_score = None
+        if not answer_text or answer_text.lower().startswith(("(no audio captured", "(no transcript", "(transcription failed", "(no answer provided", "(audio was recorded")):
+            raise HTTPException(status_code=422, detail="No answer detected. Add a transcript, record again or type your answer.")
+        if len(answer_text) > 20000:
+            raise HTTPException(status_code=422, detail="Limit the answer to 20,000 characters.")
+        response = await _save_answer(db, interview, target_q, answer_text, str(audio_path) if audio_path else None,
+                                      voice_metrics, emotion_summary, eye_contact_score)
+        saved = True
+        return response
+    finally:
+        if audio_path and not saved:
+            try:
+                audio_path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not clean up an unsubmitted recording for %s", id)
+
+
+async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_metrics, emotion_summary, eye_contact_score):
+    questions = interview["questions"]
+    question_id = target_q["id"]
+    resume_context = await get_or_create_resume_context(str(interview["user_id"]), db)
     current_topic = interview.get("current_topic", "Project Overview")
     turns_on_topic = interview.get("turns_on_topic", 1)
     current_diff = interview.get("difficulty", "medium")
@@ -217,50 +259,32 @@ async def answer_question(
     evaluation = result["evaluation"]
     updated_topics = result.get("topics_discussed", topics_discussed)
     
-    # Atomic update of question details and interview metadata in MongoDB
-    update_data = {
-        "questions.$.answer_text": answer_text,
-        "questions.$.audio_path": audio_path,
-        "questions.$.emotion_summary": emotion_summary,
-        "questions.$.eye_contact_score": eye_contact_score,
-        "questions.$.voice_metrics": voice_metrics,
-        "questions.$.evaluation": evaluation,
-        "topics_discussed": updated_topics,
-        "current_topic": result["current_topic"],
-        "turns_on_topic": result["turns_on_topic"],
-        "difficulty": result["difficulty"],
-    }
-    
-    await db["interviews"].update_one(
-        {"_id": ObjectId(id), "user_id": ObjectId(current_user["id"]), "questions.id": question_id},
-        {"$set": update_data}
+    # Compare and save the whole turn once. A retry or a stale tab cannot
+    # overwrite an answer or append a second follow-up to the same question.
+    target_q.update(
+        answer_text=answer_text, audio_path=audio_path, emotion_summary=emotion_summary,
+        eye_contact_score=eye_contact_score, voice_metrics=voice_metrics, evaluation=evaluation,
     )
+    limit = interview.get("max_questions", settings.MAX_INTERVIEW_QUESTIONS)
+    if target_q is questions[-1] and (not limit or len(questions) < limit):
+        questions.append({"id": question_id + 1, "question_text": result["next_question"], "answer_text": None})
+    next_q = next((q for q in questions if q.get("answer_text") is None), None)
+    saved = await db["interviews"].update_one(
+        {"_id": interview["_id"], "user_id": interview["user_id"], "status": "active",
+         "questions": {"$elemMatch": {"id": question_id, "answer_text": None}}},
+        {"$set": {
+            "questions": questions, "topics_discussed": updated_topics, "max_questions": limit,
+            "current_topic": result["current_topic"], "turns_on_topic": result["turns_on_topic"],
+            "difficulty": result["difficulty"],
+        }}
+    )
+    if not saved.matched_count:
+        raise HTTPException(status_code=409, detail="This question has already been answered.")
 
-    # Append next counter-question dynamically if within limit
-    max_questions = settings.MAX_INTERVIEW_QUESTIONS or 10
-    total_qs = len(interview.get("questions", []))
-    if question_id >= total_qs and total_qs < max_questions:
-        next_q_num = question_id + 1
-        new_q_doc = {
-            "id": next_q_num,
-            "question_text": result["next_question"],
-            "answer_text": None,
-            "audio_path": None,
-            "emotion_summary": None,
-            "eye_contact_score": None,
-            "voice_metrics": None,
-            "evaluation": None
-        }
-        await db["interviews"].update_one(
-            {"_id": ObjectId(id), "user_id": ObjectId(current_user["id"])},
-            {
-                "$push": {"questions": new_q_doc}
-            }
-        )
-    
     # Return full evaluation data including transcript & counter question
     return {
         "question_id": question_id,
+        "max_questions": limit,
         "answer_text": answer_text,
         "eye_contact_score": eye_contact_score,
         "emotion_summary": emotion_summary,
@@ -270,14 +294,19 @@ async def answer_question(
         "feedback": result["feedback"],
         "strengths": result["detected_topics"],
         "improvements": result["missing_concepts"],
-        "next_question": result["next_question"],
+        "next_question": next_q["question_text"] if next_q else None,
+        "next_question_id": next_q["id"] if next_q else None,
+        "current_topic": result["current_topic"],
+        "difficulty": result["difficulty"],
+        "candidate_behavior": result["candidate_behavior"],
         "question_type": result["question_type"],
     }
 
 @router.post("/api/interviews/{id}/complete", response_model=InterviewOut)
 async def complete_interview(
     id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
+    answered_count: Optional[int] = None
 ):
     db = get_database()
     if not ObjectId.is_valid(id):
@@ -287,14 +316,20 @@ async def complete_interview(
     if not interview:
         raise HTTPException(status_code=404, detail="Interview session not found.")
         
+    if interview.get("status") == "completed":
+        interview["id"] = id
+        return interview
+
     # Aggregate evaluations
-    valid_qs = [q for q in interview["questions"] if q.get("evaluation") is not None]
+    valid_qs = [q for q in interview["questions"] if q.get("answer_text") and q.get("evaluation")]
+    if answered_count is not None and len(valid_qs) != answered_count:
+        raise HTTPException(status_code=409, detail="Answers changed in another tab. Review the saved answers before finishing.")
     if not valid_qs:
         raise HTTPException(status_code=400, detail="Cannot complete an interview without answering any questions.")
         
     # Average eye contact
     eye_scores = [q["eye_contact_score"] for q in valid_qs if q.get("eye_contact_score") is not None]
-    eye_avg = sum(eye_scores) / len(eye_scores) if eye_scores else 80.0
+    eye_avg = sum(eye_scores) / len(eye_scores) if eye_scores else None
     
     # Use weighted scoring engine (type-specific weights)
     feedback_report = await calculate_final_score(
@@ -320,13 +355,16 @@ async def complete_interview(
     }
     
     await db["interviews"].update_one(
-        {"_id": ObjectId(id)},
+        {"_id": interview["_id"], "user_id": interview["user_id"], "status": "active",
+         "questions": interview["questions"]},
         {"$set": update_doc}
     )
     
     updated = await db["interviews"].find_one({"_id": ObjectId(id), "user_id": ObjectId(current_user["id"])})
     if not updated:
         raise HTTPException(status_code=404, detail="Interview session not found.")
+    if updated["status"] != "completed":
+        raise HTTPException(status_code=409, detail="An answer changed. Review the interview and finish again.")
     updated["id"] = str(updated["_id"])
     return updated
 
@@ -346,7 +384,7 @@ async def get_pdf_report(
         raise HTTPException(status_code=400, detail="Interview session is not completed yet.")
         
     try:
-        pdf_buffer = generate_pdf_report(interview)
+        pdf_buffer = await run_in_threadpool(generate_pdf_report, interview)
     except Exception as e:
         logger.error(f"Failed to generate PDF report for session {id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to generate PDF report.")
@@ -373,124 +411,27 @@ async def analyze_frame(
             "eye_contact_score": eye_contact_score,
             "face_detected": face_detected
         }
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail="Invalid camera frame.") from e
     except Exception as e:
         logger.error(f"Emotion analysis route failed: {e}")
-        return {
-            "dominant_emotion": "neutral",
-            "emotion_probabilities": {"neutral": 100.0},
-            "eyes_detected": True,
-            "eye_contact_score": 85.0,
-            "face_detected": True
-        }
+        raise HTTPException(status_code=503, detail="Camera analysis unavailable.") from e
 
 
 @router.post("/api/interviews/{id}/next-question")
-async def get_next_question(
-    id: str,
-    payload: Optional[dict] = Body(None),
-    current_user: dict = Depends(get_current_user)
-):
-    """
-    REST fallback for generating the next dynamic follow-up question.
-    Used by clients that cannot use WebSocket (fallback mode).
-
-    Request body (optional):
-    {
-        "prev_answer": "...",
-        "answer_score": 70,
-        "question_number": 2
-    }
-    """
-    from app.ai.followup_generator import generate_followup_question, generate_initial_question
-
-    db = get_database()
-    if not ObjectId.is_valid(id):
-        raise HTTPException(status_code=400, detail="Invalid interview ID format.")
-
-    interview = await db["interviews"].find_one({"_id": ObjectId(id), "user_id": ObjectId(current_user["id"])})
-    if not interview:
-        raise HTTPException(status_code=404, detail="Interview session not found.")
-
-    if interview.get("status") == "completed":
+async def get_next_question(id: str, current_user: dict = Depends(get_current_user)):
+    """Return the same pending question as the live session, including on retries."""
+    interview = await get_interview(id, current_user)
+    if interview["status"] != "active":
         raise HTTPException(status_code=400, detail="Interview session is already completed.")
-
-    role = interview.get("role", "Software Engineer")
-    interview_type = interview.get("interview_type", "Technical")
-    experience_level = interview.get("experience_level", "Mid")
-
-    resume = await db["resumes"].find_one({"user_id": ObjectId(current_user["id"])})
-    resume_text = resume.get("parsed_text", "") if resume else ""
-
-    questions = interview.get("questions", [])
-    answered_qs = [q for q in questions if q.get("answer_text") is not None]
-
-    if not answered_qs:
-        # Generate first question
-        result = await generate_initial_question(
-            role=role, experience_level=experience_level,
-            interview_type=interview_type, resume_text=resume_text
-        )
-        return {"question": result["question"], "stage": result.get("stage", "introduction"), "question_number": 1}
-
-    # Check if an unanswered question already exists
-    unanswered_q = next((q for q in questions if q.get("answer_text") is None), None)
-    if unanswered_q:
-        return {
-            "question": unanswered_q.get("question_text", ""),
-            "question_number": unanswered_q.get("id", len(answered_qs) + 1),
-            "stage": "dynamic",
-            "difficulty": interview.get("difficulty", "intermediate"),
-            "topics_detected": [],
-        }
-
-    # Get last answered question
-    last_q = answered_qs[-1]
-    conversation_history = [
-        {"question": q.get("question_text", ""), "answer": q.get("answer_text", "")}
-        for q in answered_qs[-6:]
-    ]
-
-    answer_score = last_q.get("evaluation", {}).get("final_score", 70) if last_q.get("evaluation") else 70
-    question_number = len(questions) + 1
-
-    followup = await generate_followup_question(
-        prev_question=last_q.get("question_text", ""),
-        prev_answer=last_q.get("answer_text", ""),
-        role=role,
-        interview_type=interview_type,
-        conversation_history=conversation_history[:-1],
-        answer_score=answer_score,
-        resume_text=resume_text,
-        question_number=question_number,
-    )
-
-    # Save to DB
-    new_q = {
-        "id": question_number,
-        "question_text": followup["question"],
-        "answer_text": None,
-        "audio_path": None,
-        "emotion_summary": None,
-        "eye_contact_score": None,
-        "voice_metrics": None,
-        "evaluation": None,
-    }
-    await db["interviews"].update_one(
-        {"_id": ObjectId(id), "user_id": ObjectId(current_user["id"])},
-        {
-            "$push": {"questions": new_q},
-            "$set": {
-                "difficulty": followup.get("difficulty", "intermediate"),
-            }
-        }
-    )
-
+    questions = interview["questions"]
+    pending = next((q for q in questions if q.get("answer_text") is None), None)
     return {
-        "question": followup["question"],
-        "question_number": question_number,
-        "stage": followup.get("stage", "dynamic"),
-        "difficulty": followup.get("difficulty", "intermediate"),
-        "topics_detected": followup.get("topics_detected", []),
+        "question": pending["question_text"] if pending else None,
+        "question_number": pending["id"] if pending else len(questions),
+        "stage": ("opening" if pending["id"] == 1 else "dynamic") if pending else "complete",
+        "difficulty": interview.get("difficulty", "medium"),
+        "topics_detected": interview.get("topics_discussed", []),
     }
 
 
@@ -503,11 +444,20 @@ async def delete_interview(
     db = get_database()
     if not ObjectId.is_valid(id):
         raise HTTPException(status_code=400, detail="Invalid interview ID format.")
-    res = await db["interviews"].delete_one({
+    deleted = await db["interviews"].find_one_and_delete({
         "_id": ObjectId(id),
         "user_id": ObjectId(current_user["id"])
     })
-    if res.deleted_count == 0:
+    if not deleted:
         raise HTTPException(status_code=404, detail="Interview session not found.")
+    for question in deleted.get("questions", []):
+        name = os.path.basename(question.get("audio_path") or "")
+        if name.startswith(f"{deleted['_id']}_q{question['id']}_") and name.endswith((".wav", ".ogg", ".webm", ".mp4")):
+            try:
+                os.unlink(os.path.join(AUDIO_UPLOAD_DIR, name))
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.warning("Could not remove interview recording for %s", id)
     return {"message": "Interview deleted successfully.", "id": id}
 

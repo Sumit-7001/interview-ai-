@@ -1,0 +1,76 @@
+.workspace-sidebar {
+  width: 242px;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  flex: none;
+  overflow-y: auto;
+  background: #fff;
+  border-right: 1px solid #e2e8f0;
+}
+.workspace-nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 24px 16px;
+  font-size: 14px;
+  font-weight: 530;
+  letter-spacing: -.018em;
+  color: #4d5b72;
+}
+.workspace-brand, .workspace-mobile { display: flex; align-items: center; justify-content: space-between; }
+.workspace-brand { margin: 0 8px 38px; }
+.workspace-nav nav { flex: 1; padding-bottom: 28px; }
+.workspace-nav nav a, .workspace-profile button {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border-radius: 12px;
+  padding: 13px 16px;
+  margin-bottom: 4px;
+}
+.workspace-nav nav a:hover { background: #f6f8fc; color: #142442; }
+.workspace-nav nav a[aria-current] { color: #1747da; background: #edf3ff; font-weight: 630; }
+.workspace-nav .action { min-height: 44px; font-size: 14px; }
+.workspace-profile {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 20px;
+}
+.workspace-profile span {
+  width: 36px;
+  height: 36px;
+  background: #e3edff;
+  color: #204dd2;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.workspace-profile strong, .workspace-profile small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-profile strong { font-weight: 600; color: #121f37; }
+.workspace-profile button { grid-column: 1 / -1; margin: 0; padding-left: 10px; }
+.workspace-profile button:hover { background: #fff1f2; color: #ba203b; }
+.workspace-sidebar button[aria-label], .workspace-mobile { display: none; }
+.workspace-drawer { height: 100dvh; max-height: 100dvh; width: min(86vw, 300px); margin: 0; }
+.workspace-drawer::backdrop { background: #09153580; }
+body:has(.workspace-drawer[open]) { overflow: hidden; }
+.workspace-drawer + main { min-width: 0; }
+@media (max-width: 960px) {
+  .workspace-sidebar { display: none; }
+  div:has(> .workspace-mobile) { flex-direction: column; }
+  .workspace-mobile {
+    display: flex;
+    background: white;
+    padding: 0 5%;
+    border-bottom: 1px solid #e2e8f0;
+    min-height: 64px;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+  .workspace-mobile button, .workspace-brand button { display: grid; place-items: center; width: 40px; height: 40px; }
+  .workspace-drawer + main { width: 100%; padding: 24px 5%; margin-inline: auto; }
+}

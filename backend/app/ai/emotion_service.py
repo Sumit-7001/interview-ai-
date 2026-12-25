@@ -1,9 +1,4 @@
-"""
-Emotion Service — thin wrapper around existing DeepFace cv_service.
-
-DeepFace logic is unchanged. This module provides a consistent
-import path from the new ai/ package layer.
-"""
+"""Public import for camera frame analysis."""
 
 from app.services.cv_service import analyze_emotion
 

@@ -72,6 +72,14 @@ ROLE_KEYWORDS: Dict[str, List[str]] = {
         "sql", "nosql", "docker", "kubernetes", "caching", "message queue",
         "authentication", "security", "testing", "git", "linux"
     ],
+    "data analyst": [
+        "sql", "python", "excel", "power bi", "tableau", "statistics", "data visualization",
+        "pandas", "dashboards", "data cleaning", "reporting", "metrics", "a/b testing"
+    ],
+    "full stack developer": [
+        "html", "css", "javascript", "typescript", "react", "node.js", "express", "rest",
+        "sql", "mongodb", "docker", "authentication", "ci/cd", "git", "testing"
+    ],
     "product manager": [
         "product strategy", "roadmap", "user stories", "stakeholder management",
         "agile", "scrum", "data analysis", "metrics", "kpi", "a/b testing",
@@ -98,7 +106,7 @@ SECTION_MARKERS = {
 # ── Keyword Matching ───────────────────────────────────────────────────────────
 
 def _normalize(text: str) -> str:
-    return re.sub(r"[^a-z0-9\s\+\#]", " ", text.lower())
+    return re.sub(r"[^a-z0-9+#]+", " ", text.lower()).strip()
 
 
 def _extract_keywords_from_resume(resume_text: str, role_keywords: List[str]) -> Dict[str, List[str]]:
@@ -107,7 +115,7 @@ def _extract_keywords_from_resume(resume_text: str, role_keywords: List[str]) ->
     matched = []
     missing = []
     for kw in role_keywords:
-        pattern = re.compile(r"\b" + re.escape(kw.lower()) + r"\b")
+        pattern = re.compile(r"(?<!\w)" + re.escape(_normalize(kw)) + r"(?!\w)")
         if pattern.search(normalized):
             matched.append(kw)
         else:
@@ -117,12 +125,17 @@ def _extract_keywords_from_resume(resume_text: str, role_keywords: List[str]) ->
 
 def _get_role_keywords(role: str) -> List[str]:
     """Find best-matching role keyword set."""
-    role_lower = role.lower()
-    # Exact or substring match
-    for key, kws in ROLE_KEYWORDS.items():
-        if key in role_lower or any(word in role_lower for word in key.split()):
-            return kws
-    # Default to software engineer
+    title = _normalize(role)
+    aliases = {
+        "python": "python developer", "react": "react developer", "devops": "devops engineer",
+        "machine learning": "machine learning engineer", "ml": "machine learning engineer",
+        "frontend": "frontend developer", "front end": "frontend developer",
+        "backend": "backend developer", "back end": "backend developer",
+        "fullstack": "full stack developer", "full stack": "full stack developer",
+    }
+    for phrase in sorted([*ROLE_KEYWORDS, *aliases], key=len, reverse=True):
+        if f" {phrase} " in f" {title} ":
+            return ROLE_KEYWORDS[aliases.get(phrase, phrase)]
     return ROLE_KEYWORDS["software engineer"]
 
 
@@ -132,6 +145,7 @@ def _score_sections(resume_text: str) -> Dict[str, bool]:
     result = {}
     for section, markers in SECTION_MARKERS.items():
         result[section] = any(m in normalized for m in markers)
+    result["contact"] |= "@" in resume_text
     return result
 
 
@@ -164,7 +178,7 @@ def calculate_ats_score(
     # 1. Keyword score (50%)
     role_keywords = _get_role_keywords(role)
     # Add universal keywords
-    all_keywords = list(set(role_keywords + UNIVERSAL_KEYWORDS))
+    all_keywords = list(dict.fromkeys(role_keywords + UNIVERSAL_KEYWORDS))
     kw_result = _extract_keywords_from_resume(resume_text, all_keywords)
     matched = kw_result["matched"]
     missing = kw_result["missing"]

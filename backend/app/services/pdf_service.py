@@ -1,3 +1,4 @@
+from xml.sax.saxutils import escape
 from io import BytesIO
 from datetime import datetime
 from typing import Dict, Any
@@ -105,22 +106,22 @@ def generate_pdf_report(interview_data: Dict[str, Any]) -> BytesIO:
     
     # Title Block
     story.append(Paragraph("Interview Evaluation Report", title_style))
-    story.append(Paragraph(f"Comprehensive feedback for <b>{interview_data.get('role', 'Candidate')}</b> ({interview_data.get('experience_level', 'Mid')} Level)", subtitle_style))
+    story.append(Paragraph(f"Comprehensive feedback for <b>{escape(str(interview_data.get('role', 'Candidate')))}</b> ({escape(str(interview_data.get('experience_level', 'Mid')))} Level)", subtitle_style))
     story.append(Spacer(1, 15))
     
     # Overview Cards Table
-    created_dt = interview_data.get('created_at')
+    created_dt = interview_data.get('completed_at') or interview_data.get('created_at')
     if isinstance(created_dt, datetime):
-        date_str = created_dt.strftime("%Y-%m-%d %H:%M")
+        date_str = created_dt.strftime("%Y-%m-%d %H:%M UTC")
     else:
         date_str = str(created_dt)[:16] if created_dt else "N/A"
         
-    duration_min = round(interview_data.get('duration_seconds', 0) / 60, 1)
+    duration_min = round((interview_data.get('duration_seconds') or 0) / 60, 1)
     
     metadata_data = [
         [
             Paragraph("<b>Interview Type:</b>", bold_body), 
-            Paragraph(str(interview_data.get('interview_type')), body_style),
+            Paragraph(escape(str(interview_data.get('interview_type'))), body_style),
             Paragraph("<b>Completed At:</b>", bold_body), 
             Paragraph(date_str, body_style)
         ],
@@ -165,6 +166,8 @@ def generate_pdf_report(interview_data: Dict[str, Any]) -> BytesIO:
     
     for key, val in scores_breakdown.items():
         label = category_map.get(key, key.replace("_", " ").title())
+        if val is None:
+            continue
         score_val = int(val)
         if score_val >= 80:
             level = "<font color='green'><b>Excellent</b></font>"
@@ -174,7 +177,7 @@ def generate_pdf_report(interview_data: Dict[str, Any]) -> BytesIO:
             level = "<font color='red'><b>Needs Improvement</b></font>"
             
         breakdown_data.append([
-            Paragraph(label, body_style),
+            Paragraph(escape(label), body_style),
             Paragraph(str(score_val), body_style),
             Paragraph(level, body_style)
         ])
@@ -202,23 +205,25 @@ def generate_pdf_report(interview_data: Dict[str, Any]) -> BytesIO:
     summary_elements = []
     summary_elements.append(Paragraph("Executive Performance Summary", section_heading))
     
+    if feedback.get("estimated"):
+        summary_elements.append(Paragraph("Includes practice estimates based on answer structure. Technical accuracy was not verified for these answers.", body_muted))
     if feedback.get('what_went_well'):
         summary_elements.append(Paragraph("<b>What You Did Well:</b>", bold_body))
         for item in feedback.get('what_went_well', []):
-            summary_elements.append(Paragraph(f"• {item}", body_style))
+            summary_elements.append(Paragraph(f"• {escape(str(item))}", body_style))
             summary_elements.append(Spacer(1, 3))
         summary_elements.append(Spacer(1, 8))
         
     if feedback.get('areas_to_improve'):
         summary_elements.append(Paragraph("<b>Areas to Focus On:</b>", bold_body))
         for item in feedback.get('areas_to_improve', []):
-            summary_elements.append(Paragraph(f"• {item}", body_style))
+            summary_elements.append(Paragraph(f"• {escape(str(item))}", body_style))
             summary_elements.append(Spacer(1, 3))
         summary_elements.append(Spacer(1, 8))
         
     if feedback.get('recommendations'):
         summary_elements.append(Paragraph("<b>Mentorship Recommendations:</b>", bold_body))
-        summary_elements.append(Paragraph(str(feedback.get('recommendations')), body_style))
+        summary_elements.append(Paragraph(escape(str(feedback.get('recommendations'))), body_style))
         
     story.append(KeepTogether(summary_elements))
     
@@ -228,39 +233,42 @@ def generate_pdf_report(interview_data: Dict[str, Any]) -> BytesIO:
     # Detailed Question breakdown
     story.append(Paragraph("Detailed Question Breakdown", section_heading))
     
-    questions = interview_data.get('questions', [])
+    questions = [q for q in interview_data.get('questions', []) if q.get('answer_text') is not None]
     for idx, q in enumerate(questions):
         q_elements = []
-        q_elements.append(Paragraph(f"<b>Question {q.get('id', idx+1)}:</b> {q.get('question_text')}", bold_body))
+        q_elements.append(Paragraph(f"<b>Question {q.get('id', idx+1)}:</b> {escape(str(q.get('question_text')))}", bold_body))
         q_elements.append(Spacer(1, 4))
         
         # Audio / Transcript
         answer = q.get('answer_text') or "*No spoken answer recorded*"
-        q_elements.append(Paragraph(f"<b>Your Response:</b> <i>\"{answer}\"</i>", body_muted))
+        q_elements.append(Paragraph(f"<b>Your Response:</b> <i>\"{escape(str(answer))}\"</i>", body_muted))
         q_elements.append(Spacer(1, 6))
         
         # Metrics line
         eye_contact = q.get('eye_contact_score')
-        eye_contact_str = f"{int(eye_contact)}%" if eye_contact is not None else "N/A"
-        
-        emotion_summary = q.get('emotion_summary') or {}
-        dom_emotion = max(emotion_summary, key=emotion_summary.get) if emotion_summary else "N/A"
-        
-        voice = q.get('voice_metrics') or {}
-        speed = f"{voice.get('speaking_speed', 'N/A')} wpm"
-        fillers = f"{voice.get('filler_words_count', 'N/A')} filler words"
-        
-        metrics_line = f"<b>Eye Contact:</b> {eye_contact_str}  |  <b>Dominant Emotion:</b> {dom_emotion.capitalize()}  |  <b>Speed:</b> {speed}  |  <b>Pauses:</b> {fillers}"
-        q_elements.append(Paragraph(metrics_line, body_style))
-        q_elements.append(Spacer(1, 4))
-        
+        metrics = []
+        if eye_contact is not None:
+            metrics.append(f"<b>Eye Contact (est.):</b> {int(eye_contact)}%")
+        emotions = q.get("emotion_summary") or {}
+        if emotions:
+            metrics.append("<b>Expression:</b> " + escape(max(emotions, key=emotions.get)))
+        voice = q.get("voice_metrics") or {}
+        if voice.get("speaking_speed") is not None:
+            metrics.append(f"<b>Speed:</b> {voice['speaking_speed']} wpm")
+        if voice.get("filler_words_count") is not None:
+            metrics.append(f"<b>Filler words:</b> {voice['filler_words_count']}")
+        if metrics:
+            q_elements.append(Paragraph("  |  ".join(metrics), body_style))
+            q_elements.append(Spacer(1, 4))
+
         # AI Grade
         eval_data = q.get('evaluation') or {}
         q_score = eval_data.get('score', 0)
         feedback_text = eval_data.get('feedback', "No feedback generated.")
         
-        q_elements.append(Paragraph(f"<b>AI Score:</b> <font color='purple'><b>{q_score} / 100</b></font>", body_style))
-        q_elements.append(Paragraph(f"<b>AI Feedback:</b> {feedback_text}", body_style))
+        score_label = "Practice estimate" if eval_data.get("estimated") else "AI Score"
+        q_elements.append(Paragraph(f"<b>{score_label}:</b> <font color='purple'><b>{q_score} / 100</b></font>", body_style))
+        q_elements.append(Paragraph(f"<b>Feedback:</b> {escape(str(feedback_text))}", body_style))
         q_elements.append(Spacer(1, 10))
         
         # Draw a separation line

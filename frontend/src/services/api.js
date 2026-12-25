@@ -9,7 +9,7 @@ const API = axios.create({
 API.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
-    if (token) {
+    if (token && (!config.url.startsWith('/api/auth/') || config.url === '/api/auth/me')) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
@@ -23,13 +23,17 @@ API.interceptors.request.use(
 API.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
-      // Clear token and reload/redirect if unauthorized
+    const data = error.response?.data;
+    if (data?.detail && typeof data.detail !== 'string') {
+      const issue = Array.isArray(data.detail) ? data.detail[0] : data.detail;
+      const field = issue?.loc?.at(-1);
+      data.detail = field === 'email' ? 'Enter a valid email address.'
+        : [field, issue?.msg].filter(Boolean).join(' — ') || 'Check your input and try again.';
+    }
+    const token = localStorage.getItem('token');
+    if (error.response?.status === 401 && token && error.config?.headers?.Authorization === 'Bearer ' + token) {
       localStorage.removeItem('token');
-      // If we are not already on the login or landing page, redirect
-      if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/register') && window.location.pathname !== '/') {
-        window.location.href = '/login?expired=true';
-      }
+      window.dispatchEvent(new Event('session-expired'));
     }
     return Promise.reject(error);
   }

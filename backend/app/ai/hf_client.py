@@ -114,6 +114,7 @@ class HuggingFaceClient:
         self,
         model: str,
         audio_bytes: bytes,
+        content_type: str = "audio/wav",
     ) -> Optional[str]:
         """
         Call HuggingFace automatic-speech-recognition endpoint.
@@ -129,7 +130,7 @@ class HuggingFaceClient:
                     url,
                     headers={
                         **_auth_headers(),
-                        "Content-Type": "audio/wav",
+                        "Content-Type": content_type,
                     },
                     content=audio_bytes,
                 )

@@ -9,22 +9,25 @@ const InterviewHistory = () => {
   const { toast, confirm } = useAlert();
   const [interviews, setInterviews] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // all | completed | active
   const [sortBy, setSortBy] = useState('date_desc'); // date_desc | date_asc | score_desc | score_asc
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchHistory = async () => {
       try {
-        const res = await API.get('/api/interviews');
-        setInterviews(res.data);
-      } catch (err) {
-        console.error("Failed to load interview history:", err);
+        const res = await API.get('/api/interviews', { signal: controller.signal });
+        if (!controller.signal.aborted) setInterviews(res.data);
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     fetchHistory();
+    return () => controller.abort();
   }, []);
 
   const handleDelete = async (id, e) => {
@@ -52,8 +55,8 @@ const InterviewHistory = () => {
   const filteredInterviews = interviews
     .filter(item => {
       if (!item) return false;
-      const roleStr = item.role || 'Interview';
-      const matchRole = roleStr.toLowerCase().includes(searchQuery.toLowerCase());
+      const roleStr = [item.role, item.company_domain, item.interview_type].join(' ');
+      const matchRole = roleStr.toLowerCase().includes(searchQuery.trim().toLowerCase());
       const matchStatus = statusFilter === 'all' || item.status === statusFilter;
       return matchRole && matchStatus;
     })
@@ -76,6 +79,14 @@ const InterviewHistory = () => {
       return 0;
     });
 
+
+  if (loadError) return (
+    <main className="min-h-screen grid place-content-center gap-4 bg-cream">
+      <p role="alert">Couldn’t load interview history.</p>
+      <button className="action action-blue" onClick={() => window.location.reload()}>Retry</button>
+      <Link to="/dashboard">Back to dashboard</Link>
+    </main>
+  );
 
   if (loading) {
     return (
@@ -113,7 +124,7 @@ const InterviewHistory = () => {
             </span>
             <input
               type="text"
-              placeholder="Search by job role..."
+              placeholder="Search role, company or format…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-cream-border focus:outline-none focus:ring-2 focus:ring-primary/10 text-xs bg-white"

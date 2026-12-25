@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, Navigate } from 'react-router-dom';
 import { 
   ArrowLeft, 
   Download, 
@@ -7,7 +7,6 @@ import {
   AlertTriangle, 
   Sparkles,
   Award,
-  Video,
   Mic,
   Eye,
   Activity,
@@ -22,34 +21,31 @@ import {
   PolarGrid,
   PolarAngleAxis,
   PolarRadiusAxis,
-  Radar,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid
+  Radar
 } from 'recharts';
 
 const ReportPage = () => {
   const { id } = useParams();
+  return <SessionReport key={id} id={id} />;
+};
+
+function SessionReport({ id }) {
   const { toast } = useAlert();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
 
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const fetchReport = async () => {
-      try {
-        const res = await API.get(`/api/interviews/${id}`);
-        setReport(res.data);
-      } catch (err) {
-        console.error("Failed to load interview report:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchReport();
+    const controller = new AbortController();
+    API.get('/api/interviews/' + id, { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setReport(data);
+    }).catch(error => {
+      if (!controller.signal.aborted) setFailed(error.response?.status !== 404);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
   }, [id]);
 
   const handleDownloadPDF = async () => {
@@ -68,6 +64,7 @@ const ReportPage = () => {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success("Interview report PDF downloaded successfully!", "Download Complete");
     } catch (err) {
       console.error("Failed to download PDF report:", err);
@@ -93,30 +90,28 @@ const ReportPage = () => {
       <div className="min-h-screen flex items-center justify-center bg-cream p-6">
         <div className="text-center max-w-sm glass-card p-8 border">
           <AlertTriangle size={32} className="text-red-500 mx-auto" />
-          <h3 className="font-display font-bold text-lg text-midnight mt-3">Report not found</h3>
-          <p className="text-xs text-gray-500 mt-1">This session may not be graded or does not exist.</p>
+          <h3 className="font-display font-bold text-lg text-midnight mt-3">{failed ? 'Couldn’t load report' : 'Report not found'}</h3>
+          <p className="text-xs text-gray-500 mt-1">{failed ? <button className="underline" onClick={() => window.location.reload()}>Retry</button> : 'This interview does not exist or is unavailable.'}</p>
           <Link to="/dashboard" className="btn-primary mt-6 text-xs w-full">Return to Dashboard</Link>
         </div>
       </div>
     );
   }
 
+  if (report.status === 'active') return <Navigate to={'/interview/' + id} replace />;
+
   // Prep Chart Data
   const breakdown = report.scores_breakdown || {};
   
   const radarData = [
-    { subject: 'Technical', score: breakdown.technical || 80 },
-    { subject: 'Communication', score: breakdown.communication || 80 },
-    { subject: 'Answer Quality', score: breakdown.answer_quality || 80 },
-    { subject: 'Confidence', score: breakdown.confidence || 80 },
-    { subject: 'Eye Contact', score: breakdown.eye_contact || 80 },
-    { subject: 'Speech Clarity', score: breakdown.speech_clarity || 80 },
-  ];
-
-  const barData = Object.keys(breakdown).map(key => ({
-    name: key.replace("_", " ").title ? key.replace("_", " ").toUpperCase() : key.replace("_", " ").toUpperCase(),
-    score: breakdown[key]
-  }));
+    { subject: 'Technical', score: breakdown.technical_knowledge ?? breakdown.technical },
+    { subject: 'Communication', score: breakdown.communication },
+    { subject: 'Answer Quality', score: breakdown.answer_quality },
+    { subject: 'Relevance', score: breakdown.semantic_relevance },
+    { subject: 'Confidence', score: breakdown.confidence },
+    { subject: 'Eye Contact', score: breakdown.eye_contact },
+    { subject: 'Speech Clarity', score: breakdown.speech_quality ?? breakdown.speech_clarity },
+  ].filter(item => item.score != null);
 
   const feedback = report.feedback || {};
 
@@ -183,7 +178,7 @@ const ReportPage = () => {
             
             <div className="mt-6 flex items-center gap-2 text-xs font-semibold text-green-600 bg-green-50 px-3 py-1 rounded-full border border-green-200">
               <Award size={14} />
-              <span>Practice Session Graded</span>
+              <span>{feedback.estimated ? 'Includes practice estimates' : 'Practice Session Graded'}</span>
             </div>
           </div>
 
@@ -193,7 +188,13 @@ const ReportPage = () => {
               <Activity size={18} className="text-primary" />
               <span>Skill Matrix Performance</span>
             </h3>
-            <div className="h-64">
+            {radarData.length < 3 ? <div className="grid gap-4">
+              {radarData.map(({ subject, score }) => <div key={subject}>
+                <div className="flex justify-between text-sm mb-2">{subject}<b>{score}/100</b></div>
+                <progress className="w-full accent-primary" max="100" value={score} aria-label={subject}/>
+              </div>)}
+              {feedback.estimated && <p className="text-sm text-gray-600">Local estimates reflect answer detail and structure. Technical accuracy was not verified for those answers.</p>}
+            </div> : <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <RadarChart cx="50%" cy="50%" radius="70%" data={radarData}>
                   <PolarGrid stroke="#E5E7EB" />
@@ -202,7 +203,7 @@ const ReportPage = () => {
                   <Radar name="Candidate" dataKey="score" stroke="#7C3AED" fill="#7C3AED" fillOpacity={0.18} />
                 </RadarChart>
               </ResponsiveContainer>
-            </div>
+            </div>}
           </div>
 
         </div>
@@ -216,7 +217,7 @@ const ReportPage = () => {
               <span>What You Did Well</span>
             </h3>
             <ul className="flex flex-col gap-3.5 text-sm text-gray-600">
-              {feedback.what_went_well && feedback.what_went_well.map((item, idx) => (
+              {Array.isArray(feedback.what_went_well) && feedback.what_went_well.filter(item => typeof item === "string").map((item, idx) => (
                 <li key={idx} className="flex gap-2.5 items-start">
                   <span className="w-1.5 h-1.5 rounded-full bg-green-500 shrink-0 mt-2" />
                   <span className="leading-relaxed">{item}</span>
@@ -232,7 +233,7 @@ const ReportPage = () => {
               <span>Areas to Focus On</span>
             </h3>
             <ul className="flex flex-col gap-3.5 text-sm text-gray-600">
-              {feedback.areas_to_improve && feedback.areas_to_improve.map((item, idx) => (
+              {Array.isArray(feedback.areas_to_improve) && feedback.areas_to_improve.filter(item => typeof item === "string").map((item, idx) => (
                 <li key={idx} className="flex gap-2.5 items-start">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-2" />
                   <span className="leading-relaxed">{item}</span>
@@ -249,7 +250,7 @@ const ReportPage = () => {
             <span>AI Mentorship Recommendations</span>
           </h3>
           <p className="text-sm text-gray-600 leading-relaxed">
-            {feedback.recommendations}
+            {typeof feedback.recommendations === 'string' && feedback.recommendations}
           </p>
         </div>
 
@@ -257,13 +258,13 @@ const ReportPage = () => {
         <div className="flex flex-col gap-6">
           <h2 className="font-display font-extrabold text-xl text-midnight mb-2">Detailed Question Review</h2>
           
-          {report.questions && report.questions.map((q, idx) => {
+          {report.questions && report.questions.filter(q => q.answer_text != null).map((q, idx) => {
             const ev = q.evaluation || {};
             const voice = q.voice_metrics || {};
             const emo = q.emotion_summary || {};
             const domEmo = Object.keys(emo).length > 0 
               ? Object.keys(emo).reduce((a, b) => emo[a] > emo[b] ? a : b)
-              : 'Neutral';
+              : 'Not measured';
 
             return (
               <div key={q.id || idx} className="glass-card p-6 md:p-8 border border-cream-border/60 flex flex-col gap-4">
@@ -286,20 +287,20 @@ const ReportPage = () => {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-1 border-y border-cream-border/30 py-3.5 text-xs text-gray-500">
                   <div className="flex items-center gap-2">
                     <Eye size={16} className="text-primary" />
-                    <span>Eye Contact: <b>{q.eye_contact_score != null ? Math.round(q.eye_contact_score) : 85}%</b></span>
+                    <span>Estimated eye contact <b>{q.eye_contact_score != null ? Math.round(q.eye_contact_score) + '%' : 'Not measured'}</b></span>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <Smile size={16} className="text-accent-pink" />
-                    <span>Dominant Emotion: <b className="capitalize">{domEmo}</b></span>
+                    <span>Expression estimate <b className="capitalize">{domEmo}</b></span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Mic size={16} className="text-indigo-600" />
-                    <span>Speaking Speed: <b>{voice.speaking_speed || 135} wpm</b></span>
+                    <span>Estimated speed <b>{voice.speaking_speed != null ? voice.speaking_speed + ' wpm' : 'Not measured'}</b></span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Activity size={16} className="text-green-600" />
-                    <span>Filler Words: <b>{voice.filler_words_count || 0} counts</b></span>
+                    <span>Filler words in transcript <b>{voice.filler_words_count ?? 'Not measured'}</b></span>
                   </div>
                 </div>
 
@@ -308,16 +309,16 @@ const ReportPage = () => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <span className="text-gray-400 font-semibold uppercase text-[10px] tracking-wider">Correctness & Accuracy</span>
-                      <p className="text-midnight mt-0.5">{ev.correctness || "N/A"}</p>
+                      <p className="text-midnight mt-0.5">{ev.correctness ?? "N/A"}</p>
                     </div>
                     <div>
                       <span className="text-gray-400 font-semibold uppercase text-[10px] tracking-wider">Completeness</span>
-                      <p className="text-midnight mt-0.5">{ev.completeness || "N/A"}</p>
+                      <p className="text-midnight mt-0.5">{ev.completeness ?? ev.technical_depth ?? "N/A"}</p>
                     </div>
                   </div>
                   
                   <div className="mt-2 pt-3 border-t border-cream-border/20">
-                    <span className="text-gray-400 font-semibold uppercase text-[10px] tracking-wider">AI Evaluation Summary</span>
+                    <span className="text-gray-400 font-semibold uppercase text-[10px] tracking-wider">{ev.estimated ? 'Practice estimate' : 'AI Evaluation Summary'}</span>
                     <p className="text-midnight leading-relaxed mt-0.5">{ev.feedback || "Feedback not calculated."}</p>
                   </div>
                 </div>

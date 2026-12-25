@@ -246,22 +246,36 @@ Output ONLY valid JSON in this exact structure, with no markdown fences:
 
     llm_res = await call_llm_json(prompt, max_new_tokens=1000, temperature=0.2)
     
-    context = None
-    if llm_res and isinstance(llm_res, dict) and "projects" in llm_res and llm_res["projects"]:
-        context = llm_res
-        logger.info("Successfully extracted structured resume context using LLM")
-    else:
-        logger.info("Using heuristic resume parser fallback")
-        context = parse_resume_heuristics(text)
-        
-    # Ensure all required keys exist
-    context.setdefault("candidate_name", extract_candidate_name(text))
-    context.setdefault("education", [])
-    context.setdefault("skills", extract_categorized_skills(text))
-    context.setdefault("projects", [])
-    context.setdefault("experience", [])
-    context.setdefault("certifications", [])
-    
+    def strings(value):
+        return [s.strip() for s in value if isinstance(s, str) and s.strip()] if isinstance(value, list) else []
+
+    context = parse_resume_heuristics(text)
+    if isinstance(llm_res, dict):
+        for field in ("projects", "experience", "education"):
+            records = llm_res.get(field)
+            if not isinstance(records, list):
+                continue
+            clean = []
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                entry = {k: v.strip() for k, v in record.items() if isinstance(v, str) and v.strip()}
+                if not entry or (field == "projects" and not entry.get("name")):
+                    continue
+                for key in ("technologies", "responsibilities", "features"):
+                    entry[key] = strings(record.get(key))
+                clean.append(entry)
+            if clean:
+                context[field] = clean
+        if isinstance(llm_res.get("skills"), dict):
+            for category, items in llm_res["skills"].items():
+                if strings(items):
+                    context["skills"][category] = strings(items)
+        if strings(llm_res.get("certifications")):
+            context["certifications"] = strings(llm_res["certifications"])
+        if isinstance(llm_res.get("candidate_name"), str) and llm_res["candidate_name"].strip():
+            context["candidate_name"] = llm_res["candidate_name"].strip()
+
     # Flatten all skills list for quick lookups
     all_skills_list = []
     skills_dict = context.get("skills", {})
@@ -310,7 +324,8 @@ async def get_or_create_resume_context(user_id: str, db=None) -> Dict[str, Any]:
         
     # Return existing structured context if already present and has valid projects/skills
     existing_ctx = resume.get("resume_context")
-    if existing_ctx and existing_ctx.get("projects") and len(existing_ctx["projects"]) > 0:
+    if (isinstance(existing_ctx, dict) and isinstance(existing_ctx.get("skills"), dict)
+            and isinstance(existing_ctx.get("projects"), list)):
         return existing_ctx
         
     # Generate structured context
@@ -320,7 +335,7 @@ async def get_or_create_resume_context(user_id: str, db=None) -> Dict[str, Any]:
     # Cache in MongoDB
     try:
         await db["resumes"].update_one(
-            {"_id": resume["_id"]},
+            {"_id": resume["_id"], "uploaded_at": resume.get("uploaded_at")},
             {"$set": {"resume_context": context}}
         )
         logger.info(f"Cached structured resume_context for user {user_id}")

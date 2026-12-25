@@ -16,14 +16,13 @@ This engine transforms the interview into an authentic, human-like dialogue:
 """
 
 import re
-import json
-import random
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
 from app.ai.llm_service import call_llm_json
 from app.ai.prompt_templates import (
-    resume_opening_question_prompt,
+    analyst_role, analytics_project, resume_opening_question_prompt,
     counter_question_analysis_prompt,
 )
 
@@ -115,6 +114,25 @@ TCS_DATA_ANALYST_QUESTIONS = [
 
 # ── Opening Question Generator ────────────────────────────────────────────────
 
+async def _interview_response(prompt, tokens):
+    try:
+        return await asyncio.wait_for(call_llm_json(prompt, max_new_tokens=tokens, temperature=0.2), timeout=32)
+    except (asyncio.TimeoutError, ValueError, OSError):
+        logger.warning("Interview provider unavailable. Using local questions.")
+        return None
+
+
+def _one_question(value):
+    """Keep the first complete question from a model-generated multi-part prompt."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip().strip('"“”')
+    first = re.split(r"(?<=\?)\s+", text, maxsplit=1)[0]
+    if len(first.split()) > 40:
+        first = re.split(r"(?<=[.!])\s+", first)[-1]
+    return first if len(first.split()) <= 45 and len(first) <= 360 else ""
+
+
 async def generate_opening_question(
     role: str,
     experience_level: str,
@@ -128,14 +146,13 @@ async def generate_opening_question(
     Strictly avoids asking web dev questions when interviewing for Data Analyst roles.
     """
     domain_str = (company_domain or "").lower()
-    role_lower = (role or "").lower()
-    is_data_analyst = "analyst" in role_lower or "data" in role_lower or "analytics" in role_lower or "bi" in role_lower
+    is_data_analyst = analyst_role(role)
     is_tcs = "tcs" in domain_str
 
     # If focus question explicitly provided (e.g. from Question Bank practice click)
-    if focus_question and len(focus_question.strip()) > 10:
+    if focus_question and focus_question.strip():
         clean_fq = focus_question.strip()
-        topic = "TCS Data Analyst Assessment" if is_tcs else f"{role} Assessment"
+        topic = "TCS Data Analyst Assessment" if is_tcs and is_data_analyst else f"{role} Assessment"
         q_type = "tcs_data_analyst" if (is_tcs and is_data_analyst) else "company_curated"
         return {
             "question": clean_fq,
@@ -146,22 +163,30 @@ async def generate_opening_question(
             "tts_text": clean_fq,
         }
 
-    projects = resume_context.get("projects", [])
+    # A company or project focus should not turn a people round into a coding test.
+    if interview_type in ("HR", "Behavioral"):
+        target = f"{role} at {company_domain}" if company_domain else role
+        question = (
+            f"What draws you to the {target} role, and how does it fit your career goals?"
+            if interview_type == "HR" else
+            f"Tell me about a time you resolved a disagreement on a team. What did you do, and how would that experience help you as a {role}?"
+        )
+        return {"question": question, "current_topic": "Career goals" if interview_type == "HR" else "Teamwork",
+                "stage": "opening", "difficulty": "easy", "question_type": interview_type.lower(), "tts_text": question}
+
+    projects = [project for project in (resume_context.get("projects") or [])
+                if isinstance(project, dict) and isinstance(project.get("name"), str) and project["name"].strip()]
     experience = resume_context.get("experience", [])
     skills_data = resume_context.get("skills", {})
     all_skills = skills_data.get("all_skills", []) if isinstance(skills_data, dict) else []
     has_resume_data = bool(projects or experience or all_skills)
 
     # Check for data/analytics relevant projects
-    data_keywords = ["sql", "data", "analytics", "analysis", "pandas", "tableau", "power bi", "bi", "etl", "warehouse", "excel", "reporting", "dashboard", "spark"]
-    has_data_project = any(
-        any(k in str(p.get("name", "")).lower() or k in str(p.get("description", "")).lower() or any(k in str(t).lower() for t in p.get("technologies", [])) for k in data_keywords)
-        for p in projects
-    )
+    has_data_project = any(analytics_project(p) for p in projects)
 
     # If candidate is interviewing for TCS Data Analyst and has no dedicated data project in resume,
     # directly use the authentic TCS Data Analyst Question Bank to avoid asking about unrelated web/e-commerce apps!
-    if is_tcs and is_data_analyst and not has_data_project:
+    if is_tcs and is_data_analyst and not has_data_project and interview_type != "Resume-Based":
         q_first = TCS_DATA_ANALYST_QUESTIONS[0]
         logger.info("Using authentic TCS Data Analyst question bank opener: %s", q_first["question"])
         return {
@@ -198,17 +223,17 @@ async def generate_opening_question(
         resume_context=resume_context,
         company_domain=company_domain,
     )
-    llm_res = await call_llm_json(prompt, max_new_tokens=350, temperature=0.2)
+    llm_res = await _interview_response(prompt, 350)
 
     if llm_res and isinstance(llm_res, dict) and "question" in llm_res:
-        q_text = str(llm_res["question"]).strip()
+        q_text = _one_question(llm_res["question"])
         # Safety guard: if LLM still says "I noticed you built" but there is no resume or no data project for DA, reject
         if not has_resume_data and "i noticed you built" in q_text.lower():
             logger.warning(
                 "LLM hallucinated a resume-based question despite no resume data. Rejecting. Q=%s",
                 q_text[:80]
             )
-        elif is_data_analyst and any(web_kw in q_text.lower() for web_kw in ["react", "frontend components", "css", "html", "vue"]):
+        elif interview_type != "Resume-Based" and is_data_analyst and any(web_kw in q_text.lower() for web_kw in ["react", "frontend components", "css", "html", "vue"]):
             logger.warning("LLM generated frontend web question for Data Analyst role. Overriding with TCS Data Analyst bank.")
             q_first = TCS_DATA_ANALYST_QUESTIONS[0]
             return {
@@ -220,23 +245,36 @@ async def generate_opening_question(
                 "tts_text": q_first["question"],
             }
         elif len(q_text) > 15:
-            topic = llm_res.get("target_topic") or (projects[0]["name"] if projects else "Technical Fundamentals")
+            topic = (llm_res.get("target_topic") if isinstance(llm_res.get("target_topic"), str) else None) or (projects[0]["name"] if projects else "Technical Fundamentals")
             q_type = "tcs_data_analyst" if (is_tcs and is_data_analyst) else ("project_opening" if has_resume_data else "general_technical")
             logger.info("Generated opening question (has_resume=%s): %s...", has_resume_data, q_text[:80])
             return {
                 "question": q_text,
                 "current_topic": topic,
-                "stage": "project_overview" if (has_resume_data and has_data_project) else "tcs_data_analyst",
+                "stage": "project_overview" if has_resume_data else q_type,
                 "difficulty": "easy",
                 "question_type": q_type,
                 "tts_text": q_text,
             }
 
     # 2. Deterministic Fallback
-    if "tcs" in domain_str and is_data_analyst:
+    if interview_type == "Resume-Based":
+        if projects:
+            topic = projects[0]["name"]
+            fallback_q = f"What was one decision you made while building {topic[:90]}, and how did it affect the outcome?"
+        elif all_skills:
+            topic = all_skills[0]
+            fallback_q = f"Your resume lists {topic}. How have you applied it to solve a practical problem?"
+        else:
+            topic = "Experience"
+            fallback_q = "Which experience on your resume best prepared you for this role, and why?"
+    elif "tcs" in domain_str and is_data_analyst:
         fallback_q = TCS_DATA_ANALYST_QUESTIONS[0]["question"]
         topic = TCS_DATA_ANALYST_QUESTIONS[0]["topic"]
         q_type = "tcs_data_analyst"
+    elif is_data_analyst and not has_data_project:
+        fallback_q = "How would you check a sales dataset for missing or duplicate records before reporting revenue?"
+        topic = "Data quality"
     elif "tcs" in domain_str:
         fallback_q = "Welcome to the TCS Technical Round! Can you explain the difference between Call by Value and Call by Reference in programming languages, and how memory (Stack vs Heap) is managed?"
         topic = "TCS Core Technical & Memory Management"
@@ -271,12 +309,15 @@ async def generate_opening_question(
     elif "web" in domain_str or "frontend" in domain_str:
         fallback_q = "Welcome to the Web Development Track! Can you explain the Critical Rendering Path in modern web browsers, how the DOM is constructed, and state management strategies in modern web apps?"
         topic = "Web Architecture & Frontend Systems"
-    elif "machine learning" in domain_str or "ml" in domain_str or "ai" in domain_str:
+    elif "machine learning" in domain_str or re.search(r"\b(ml|ai)\b", domain_str):
         fallback_q = "Welcome to the Machine Learning Track! Can you explain the bias-variance tradeoff, how gradient descent optimizes neural weights, and techniques to prevent overfitting?"
         topic = "Machine Learning & Model Optimization"
     elif "python" in domain_str:
         fallback_q = "Welcome to the Python Technical Track! Can you explain Python's Global Interpreter Lock (GIL), memory management via reference counting, and when to use generators vs list comprehensions?"
         topic = "Python Internals & Execution"
+    elif "javascript" in domain_str:
+        fallback_q = "How does the JavaScript event loop handle a resolved promise and a timer scheduled in the same task?"
+        topic = "JavaScript event loop"
     elif "java" in domain_str:
         fallback_q = "Welcome to the Java Technical Track! Can you explain JVM architecture (Heap vs Stack), garbage collection algorithms, and how String immutability is implemented?"
         topic = "Java JVM Architecture & Memory"
@@ -315,6 +356,12 @@ async def generate_opening_question(
     else:
         # No resume at all — general role-specific question
         general_questions = {
+            "react": "How do you decide whether state belongs in a component or should be shared with its parent?",
+            "python": "When would you choose a generator over a list in Python?",
+            "devops": "How would you roll back a failed deployment while keeping the service available?",
+            "product manager": "What evidence would you use to prioritize competing requests from customers?",
+            "data scientist": "How would you avoid data leakage when evaluating a prediction model?",
+            "database": "How would you identify the cause of a slow query before changing an index?",
             "backend": f"Can you walk me through how you would design a scalable REST API for a high-traffic application, including authentication, rate limiting, and database architecture?",
             "frontend": f"Can you explain how you would architect a large React application for maintainability, performance, and scalability?",
             "full stack": f"Can you walk me through the architecture of a full-stack web application — from the frontend to the backend to the database — including how you would handle authentication and state management?",
@@ -360,14 +407,13 @@ def _heuristic_counter_question(
     dont_know_signals = ["don't know", "dont know", "not sure", "no idea", "forgot", "can't recall", "cant recall"]
     if any(sig in answer_lower for sig in dont_know_signals) or word_count < 3:
         return {
-            "answer_analysis": {"relevance": 45, "technical_accuracy": 40, "clarity": 50, "completeness": 30},
             "candidate_behavior": "dont_know",
             "detected_topics": [],
             "missing_concepts": ["core concept explanation"],
             "feedback": "No problem! Interviews are a discussion. Let's look at this from a different angle.",
             "next_question": f"Let's take a step back on {current_topic}: conceptually, what problem does this approach solve, and what is the primary benefit of using it?",
             "question_type": "pivot_angle",
-            "difficulty": "basic",
+            "difficulty": "easy",
             "current_topic": current_topic,
             "switch_topic": False,
         }
@@ -383,10 +429,10 @@ def _heuristic_counter_question(
     mentioned_techs = [tech for tech in known_techs if re.search(r'\b' + re.escape(tech.lower()) + r'\b', answer_lower)]
 
     # 3. Detect explicit claims and conversational intent
-    has_sql = any(w in answer_lower for w in ["sql", "join", "joins", "query", "queries", "aggregate", "groupby", "group by"])
-    has_bi = any(w in answer_lower for w in ["power bi", "powerbi", "tableau", "dashboard", "dax", "rls"])
+    has_sql = re.search(r"\b(sql|joins?|groupby|group by|postgresql|mysql)\b", answer_lower)
+    has_bi = any(w in answer_lower for w in ["power bi", "powerbi", "dax"])
     has_excel = any(w in answer_lower for w in ["excel", "vlookup", "pivot table", "pivot", "power query"])
-    has_sap = any(w in answer_lower for w in ["sap", "sap mm", "procurement", "purchase order", "goods receipt", "pr"])
+    has_sap = re.search(r"\b(sap|procurement|purchase order|goods receipt|purchase requisition)\b", answer_lower)
     has_cleaning = any(w in answer_lower for w in ["cleaning", "clean", "outlier", "outliers", "missing values", "null", "fillna", "dropna", "iqr"])
     has_async = any(w in answer_lower for w in ["async", "asynchronous", "asyncio"])
     has_realtime = any(w in answer_lower for w in ["real-time", "realtime", "websocket", "streaming"])
@@ -441,12 +487,12 @@ def _heuristic_counter_question(
         question_type = "counter_question"
     elif because_match and mentioned_techs:
         tech = mentioned_techs[0]
-        reason_clause = because_match.group(1).strip().rstrip(".")
+        reason_clause = because_match.group(1)[:120].strip().rstrip(".")
         next_q = f"You mentioned that {reason_clause}. Why was {tech} a better choice for this in your project compared to alternatives?"
         missing.append(f"evaluation of {tech}")
         question_type = "counter_question"
     elif because_match:
-        reason_clause = because_match.group(1).strip().rstrip(".")
+        reason_clause = because_match.group(1)[:120].strip().rstrip(".")
         next_q = f"You mentioned that {reason_clause}. Can you elaborate on how that was implemented in {current_topic}?"
         missing.append("implementation details")
         question_type = "counter_question"
@@ -463,7 +509,6 @@ def _heuristic_counter_question(
         question_type = "follow_up"
 
     return {
-        "answer_analysis": {"relevance": 85, "technical_accuracy": 80, "clarity": 85, "completeness": 75},
         "candidate_behavior": "strong" if word_count > 8 else "satisfactory",
         "detected_topics": list(dict.fromkeys(detected)),
         "missing_concepts": missing,
@@ -477,6 +522,48 @@ def _heuristic_counter_question(
 
 
 # ── Answer Processing & Counter-Question Engine ───────────────────────────────
+
+def _practice_estimate(answer, declined):
+    """Measure detail and structure only. This cannot verify correctness."""
+    words = set(re.findall(r"\w+", answer.casefold()))
+    if declined or len(words) < 3:
+        return 0, "Explain the concept in your own words, then give an example."
+    signals = [
+        (r"\b(because|therefore|so that|instead|since|trade.off)\b", "Explain why you chose this approach."),
+        (r"\b(for example|for instance|i used|i built|i led|we used|we built|i implemented)\b", "Give a specific example of what you did."),
+        (r"\b(result|reduced|improved|increased|saved|outcome|measured|tested)\b|\d+%", "Describe the result or how you checked it."),
+    ]
+    tips = [tip for pattern, tip in signals if not re.search(pattern, answer, re.I)]
+    score = min(40, 2 * len(words)) + 20 * (len(signals) - len(tips))
+    return score, tips[0] if tips else "Review your example for accuracy and explain any trade-offs."
+
+
+def _validated_turn(data):
+    """Treat malformed model responses like an unavailable model."""
+    if not isinstance(data, dict) or not isinstance(data.get("answer_analysis"), dict):
+        return None
+    result = data.copy()
+    scores = {}
+    for field in ("relevance", "technical_accuracy", "clarity", "completeness"):
+        try:
+            score = float(str(data["answer_analysis"].get(field)).strip().removesuffix("%"))
+        except ValueError:
+            return None
+        if not 0 <= score <= 100:
+            return None
+        scores[field] = round(score)
+    result["answer_analysis"] = scores
+    for field in ("detected_topics", "missing_concepts"):
+        values = data.get(field)
+        result[field] = [v.strip() for v in values if isinstance(v, str) and v.strip()] if isinstance(values, list) else []
+    for field in ("current_topic", "feedback", "candidate_behavior", "question_type", "stage"):
+        if not isinstance(data.get(field), str) or not data[field].strip():
+            result.pop(field, None)
+    if data.get("difficulty") not in ("easy", "medium", "hard"):
+        result.pop("difficulty", None)
+    result["switch_topic"] = data.get("switch_topic") is True
+    return result
+
 
 async def process_candidate_answer_and_next_question(
     prev_question: str,
@@ -508,22 +595,11 @@ async def process_candidate_answer_and_next_question(
     if current_topic and current_topic not in topics_list:
         topics_list.append(current_topic)
 
-    # ── LOG CONTEXT BEFORE LLM CALL (Requirement H) ───────────────────────────
-    logger.info(
-        "\n[INTERVIEW LLM CONTEXT]\n"
-        "Resume Context: %s\n"
-        "Current Question: %s\n"
-        "Candidate Answer: %s\n"
-        "Conversation History: %s\n"
-        "Topics Discussed: %s\n"
-        "Company Domain: %s\n",
-        json.dumps(resume_context, default=str),
-        prev_question,
-        cleaned_answer,
-        json.dumps(conversation_history, default=str),
-        json.dumps(topics_list, default=str),
-        company_domain,
-    )
+    current_format = next_format = interview_type
+    if interview_type == "Mixed":
+        formats = ("Technical", "Behavioral", "HR")
+        current_format = formats[(question_number - 1) % 3]
+        next_format = formats[question_number % 3]
 
     # 1. Try high-intelligence LLM pass
     prompt = counter_question_analysis_prompt(
@@ -537,13 +613,15 @@ async def process_candidate_answer_and_next_question(
         topics_discussed=topics_list,
         current_difficulty=current_difficulty,
         company_domain=company_domain,
+        next_format=next_format,
+        current_format=current_format,
     )
 
-    llm_res = await call_llm_json(prompt, max_new_tokens=450, temperature=0.2)
+    llm_res = _validated_turn(await _interview_response(prompt, 450))
 
     result = None
     if llm_res and isinstance(llm_res, dict) and "next_question" in llm_res:
-        next_q = str(llm_res.get("next_question", "")).strip()
+        next_q = _one_question(llm_res.get("next_question"))
         # Verify next_question is non-empty and not a generic reset
         generic_resets = [
             "what does your project do",
@@ -553,13 +631,15 @@ async def process_candidate_answer_and_next_question(
             "what are your strengths",
         ]
         is_generic_reset = any(gr in next_q.lower() for gr in generic_resets)
-        if len(next_q) > 15 and not (is_generic_reset and len(cleaned_answer) > 10):
-            result = llm_res
+        previous = [prev_question, *(turn.get("question", "") for turn in conversation_history)]
+        repeated = any(next_q.casefold() == q.strip().casefold() for q in previous)
+        if len(next_q) > 15 and not repeated and not (is_generic_reset and len(cleaned_answer) > 10):
+            result = {**llm_res, "next_question": next_q}
             logger.info("LLM generated counter-question: %s...", next_q[:80])
         else:
             logger.warning("LLM returned generic reset or too short question: %s. Using answer-driven fallback.", next_q)
 
-    # 2. If LLM failed or generated invalid question, use answer-driven fallback
+    estimated = llm_res is None
     if not result:
         logger.warning("Using intelligent answer-driven counter-question fallback")
         result = _heuristic_counter_question(
@@ -571,22 +651,72 @@ async def process_candidate_answer_and_next_question(
             topics_discussed=topics_list,
         )
 
-    # 3. Calculate standardized composite score (0 - 100)
-    analysis = result.get("answer_analysis", {})
-    relevance = int(analysis.get("relevance", 75))
-    accuracy = int(analysis.get("technical_accuracy", 75))
-    clarity = int(analysis.get("clarity", 75))
-    completeness = int(analysis.get("completeness", 75))
-    final_score = int(accuracy * 0.40 + relevance * 0.30 + completeness * 0.20 + clarity * 0.10)
-    final_score = max(0, min(100, final_score))
+        if interview_type == "Mixed" and next_format == "Technical":
+            options = [
+                f"What technical trade-off would you expect to face as a {role}?",
+                "How would you test your solution before releasing it?",
+                "How would you investigate an unexpected drop in performance?",
+            ]
+            result.update(next_question=options[(question_number // 3 - 1) % len(options)],
+                          current_topic="Technical", switch_topic=True)
+        elif next_format in ("HR", "Behavioral"):
+            prompts = {
+                "Behavioral": [
+                    "What specific action did you take, and how did the other people involved respond?",
+                    "How did you know your approach worked? Give an example of a measurable outcome.",
+                    "What would you do differently if you faced a similar challenge again?",
+                    "Tell me about a time you adjusted your priorities to help a teammate meet a deadline.",
+                    "What feedback did you receive and how did it change your approach?",
+                    "How have you handled a mistake that affected someone else?",
+                    "How did you communicate the impact and rebuild trust?",
+                    "Tell me about a time you had to influence someone without formal authority.",
+                    "How did you balance their concerns against your team's goals?",
+                ],
+                "HR": [
+                    "Which skill would you most like to develop in this role, and why?",
+                    "What kind of team environment helps you do your best work?",
+                    "What motivates you when a project gets difficult?",
+                    "How do you prefer to receive feedback from your manager?",
+                    "What would you hope to achieve in your first three months?",
+                    "What support would help you achieve that goal?",
+                    "How do you manage competing expectations at work?",
+                    "What would make you want to stay and grow with a company?",
+                    "What would you like to ask the hiring manager about the role?",
+                ],
+            }
+            options = prompts[next_format]
+            position = (question_number - 1) // 3 if interview_type == "Mixed" else question_number - 1
+            result["next_question"] = options[position % len(options)]
+            result["current_topic"] = next_format
+            result["missing_concepts"] = []
+            result["switch_topic"] = True
+
+    if estimated:
+        final_score, tip = _practice_estimate(cleaned_answer, result["candidate_behavior"] == "dont_know")
+        result["feedback"] = "Practice estimate based on detail and structure. " + tip
+        result["missing_concepts"] = [tip]
+        evaluation = {"estimated": True}
+    else:
+        # A repeated or unusable follow-up does not invalidate a valid evaluation.
+        analysis = llm_res["answer_analysis"]
+        for key in ("feedback", "detected_topics", "missing_concepts", "candidate_behavior"):
+            if key in llm_res:
+                result[key] = llm_res[key]
+        final_score = round((4 * analysis["technical_accuracy"] + 3 * analysis["relevance"]
+                             + 2 * analysis["completeness"] + analysis["clarity"]) / 10)
+        evaluation = {
+            "relevance": analysis["relevance"], "correctness": analysis["technical_accuracy"],
+            "completeness": analysis["completeness"], "clarity": analysis["clarity"],
+        }
+        if current_format not in ("HR", "Behavioral"):
+            evaluation["technical_depth"] = analysis["technical_accuracy"]
 
     # TCS Data Analyst Track Alignment Guard:
     domain_str = (company_domain or "").lower()
-    role_lower = (role or "").lower()
-    is_data_analyst = "analyst" in role_lower or "data" in role_lower or "analytics" in role_lower or "bi" in role_lower
+    is_data_analyst = analyst_role(role)
     is_tcs = "tcs" in domain_str
 
-    if is_tcs and is_data_analyst:
+    if is_tcs and is_data_analyst and next_format == "Technical":
         curr_next_q = (result.get("next_question") or "").lower()
         is_off_topic_web = any(w in curr_next_q for w in ["react", "frontend", "html", "css", "websocket", "fastapi", "vue", "django", "express"])
         if is_off_topic_web or turns_on_topic >= 2 or result.get("switch_topic"):
@@ -605,6 +735,22 @@ async def process_candidate_answer_and_next_question(
                 result["question_type"] = "tcs_data_analyst"
                 result["switch_topic"] = True
 
+    asked = {q.strip().casefold() for q in [prev_question, *(turn.get("question", "") for turn in conversation_history)]}
+    if result["next_question"].strip().casefold() in asked:
+        alternatives = [
+            "What alternative approach did you consider, and why did you rule it out?",
+            "How would you verify that your approach works in an edge case?",
+            "What was the most difficult part of implementing this solution?",
+            "How would your design change if usage grew tenfold?",
+            "Which metric would tell you that your changes helped?",
+            "How would you explain the trade-offs to a nontechnical teammate?",
+            "What would you change if you could start this project again?",
+            "What could go wrong in production and how would you detect it?",
+            "What is another example where you used this skill?",
+        ]
+        result["next_question"] = next((q for q in alternatives if q.casefold() not in asked),
+                                       f"What else would you like to add about {current_topic}?")
+
     # Determine next topic tracking and topic progression
     switch_topic = result.get("switch_topic", False)
     new_topic = result.get("current_topic", current_topic)
@@ -619,23 +765,27 @@ async def process_candidate_answer_and_next_question(
         updated_topics.append(new_topic)
 
     behavior = result.get("candidate_behavior", "satisfactory")
-    next_diff = result.get("difficulty", current_difficulty)
+    levels = ["easy", "medium", "hard"]
+    level = levels.index(current_difficulty) if current_difficulty in levels else 1
+    if behavior == "dont_know" or (not estimated and final_score < 45):
+        level = max(0, level - 1)
+    elif not estimated and final_score >= 80:
+        level = min(2, level + 1)
+    next_diff = levels[level]
+    evaluation["format"] = current_format
 
     return {
         # Evaluation component (compatible with reporting & DB)
         "evaluation": {
             "score": final_score,
             "final_score": final_score,
-            "relevance": relevance,
-            "correctness": accuracy,
-            "technical_depth": completeness,
-            "clarity": clarity,
-            "feedback": result.get("feedback", "Good explanation."),
+            **evaluation,
+            "feedback": result.get("feedback", "Review your answer against the question and include a concrete example."),
             "strengths": result.get("detected_topics", []),
             "improvements": result.get("missing_concepts", []),
         },
         "score": final_score,
-        "feedback": result.get("feedback", "Good explanation."),
+        "feedback": result.get("feedback", "Review your answer against the question and include a concrete example."),
         "detected_topics": result.get("detected_topics", []),
         "missing_concepts": result.get("missing_concepts", []),
         "candidate_behavior": behavior,

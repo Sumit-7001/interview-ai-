@@ -1,58 +1,28 @@
-import React, { useEffect } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
-const Modal = ({ isOpen, onClose, title, children }) => {
-  // Lock scroll when modal is open
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
-    }
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
-  }, [isOpen]);
+export default function Modal({ title, onClose, children, busy = false }) {
+  const ref = useRef(null);
+  const heading = useId();
 
-  // Handle escape key
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
+    const el = ref.current;
+    el.showModal();
+    el.querySelector('[data-search]')?.focus();
+    return () => el.close();
+  }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div 
-        className="fixed inset-0 bg-midnight/40 backdrop-blur-sm transition-opacity" 
-        onClick={onClose}
-      />
-
-      {/* Modal Dialog */}
-      <div className="bg-white rounded-2xl w-full max-w-lg shadow-premium border border-cream-border relative z-10 overflow-hidden transform transition-all animate-scaleUp">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-cream-border flex justify-between items-center bg-cream/30">
-          <h3 className="font-display font-bold text-lg text-midnight">{title}</h3>
-          <button 
-            onClick={onClose} 
-            className="text-gray-400 hover:text-midnight p-1 rounded-lg hover:bg-cream-darker transition-colors"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 max-h-[80vh] overflow-y-auto">
-          {children}
-        </div>
+    <dialog ref={ref} className="dashboard-dialog" aria-labelledby={heading}
+      onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}
+      onClick={e => { if (!busy && e.target === ref.current) onClose(); }}>
+      <div>
+        <header>
+          <h2 id={heading}>{title}</h2>
+          <button type="button" aria-label="Close" disabled={busy} onClick={onClose}><X size={20}/></button>
+        </header>
+        {children}
       </div>
-    </div>
+    </dialog>
   );
-};
-
-export default Modal;
+}

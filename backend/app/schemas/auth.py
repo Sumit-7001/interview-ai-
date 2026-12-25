@@ -1,15 +1,19 @@
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field
-from typing import Optional
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated, Optional
+
+EmailAddress = Annotated[str, StringConstraints(strip_whitespace=True, max_length=254,
+                                                pattern=r"^[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+$")]
+
 
 class UserCreate(BaseModel):
-    email: str
+    email: EmailAddress
     password: str = Field(..., min_length=6)
     first_name: str = Field(..., min_length=1)
     last_name: str = Field(..., min_length=1)
 
 class UserLogin(BaseModel):
-    email: str
+    email: str = Field(min_length=1, max_length=254)
     password: str
 
 class UserOut(BaseModel):
@@ -31,9 +35,9 @@ class TokenData(BaseModel):
     user_id: Optional[str] = None
 
 class ForgotPasswordRequest(BaseModel):
-    email: str
+    email: EmailAddress
 
 class ResetPasswordRequest(BaseModel):
-    email: str
+    email: EmailAddress
     reset_code: str
     new_password: str = Field(..., min_length=6)

@@ -1,4 +1,9 @@
 import re
+from io import BytesIO
+from zipfile import ZipFile
+from xml.etree import ElementTree
+from fastapi.concurrency import run_in_threadpool
+from pymongo import ReturnDocument
 from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
@@ -49,32 +54,43 @@ def parse_experience_and_education(text: str) -> tuple:
             continue
         
         # Check section boundaries
-        line_lower = line_strip.lower()
-        if "experience" in line_lower or "work history" in line_lower or "employment" in line_lower:
+        heading = line_strip.lower().rstrip(":").strip()
+        if re.fullmatch(r"(?:(?:professional|work|relevant|industry) )?experience|work history|employment(?: history)?", heading):
             current_section = "experience"
-            continue
-        elif "education" in line_lower or "academic" in line_lower or "qualification" in line_lower:
+        elif re.fullmatch(r"education|academic(?:s| background)?|(?:educational )?qualifications?", heading):
             current_section = "education"
-            continue
-        elif "skills" in line_lower or "projects" in line_lower:
-            current_section = "other"
-            continue
-            
-        if current_section == "experience":
-            # Add non-empty descriptions
-            if len(line_strip) > 15:
-                exp_list.append({"description": line_strip})
+        elif re.fullmatch(r"(?:(?:technical|personal|key|academic) )?(?:skills|projects|certifications|languages|summary|awards|interests)", heading):
+            current_section = None
+        elif current_section == "experience":
+            exp_list.append({"description": line_strip})
         elif current_section == "education":
-            if len(line_strip) > 10:
-                edu_list.append({"description": line_strip})
-                
-    # Fallback default values if none detected
-    if not exp_list:
-        exp_list = [{"description": "General professional background parsed"}]
-    if not edu_list:
-        edu_list = [{"description": "Self-taught / University program parsed"}]
-        
+            edu_list.append({"description": line_strip})
     return exp_list[:3], edu_list[:2]
+
+
+def extract_resume_text(contents: bytes, ext: str) -> str:
+    if ext == "pdf":
+        from pypdf import PdfReader
+        reader = PdfReader(BytesIO(contents))
+        if len(reader.pages) > 100:
+            raise ValueError("Too many pages")
+        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    elif ext == "docx":
+        with ZipFile(BytesIO(contents)) as archive:
+            part = archive.getinfo("word/document.xml")
+            if part.file_size > 8 * 1024 * 1024:
+                raise ValueError("Document too large")
+            xml = archive.read(part).decode("utf-8-sig")
+        if "<!" in xml or "\x00" in xml:
+            raise ValueError("Invalid document markup")
+        root = ElementTree.fromstring(xml)
+        text = "\n".join("".join(t.text or "" for t in para.findall(".//{*}t"))
+                         for para in root.findall(".//{*}p"))
+    else:
+        text = contents.decode("utf-8-sig")
+    if not text.strip() or "\x00" in text or len(text) > 250_000:
+        raise ValueError("Missing or invalid resume text")
+    return text.strip()
 
 
 @router.post("/upload", response_model=ResumeOut, status_code=status.HTTP_201_CREATED)
@@ -83,7 +99,7 @@ async def upload_resume(
     current_user: dict = Depends(get_current_user)
 ):
     # Validate extension
-    ext = file.filename.split(".")[-1].lower()
+    ext = (file.filename or "").rpartition(".")[2].lower()
     if ext not in ["pdf", "txt", "docx"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -91,55 +107,25 @@ async def upload_resume(
         )
         
     # Read file
-    contents = await file.read()
+    contents = await file.read(5 * 1024 * 1024 + 1)
     if len(contents) > 5 * 1024 * 1024:  # 5MB Limit
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File size exceeds limit (5MB)."
         )
         
-    parsed_text = ""
-    # Parse PDF contents
-    if ext == "pdf":
-        try:
-            try:
-                import pypdf
-                from io import BytesIO
-                reader = pypdf.PdfReader(BytesIO(contents))
-                pages_text = [page.extract_text() for page in reader.pages]
-                parsed_text = "\n".join(pages_text)
-            except ImportError:
-                parsed_text = contents.decode("utf-8", errors="ignore")
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Failed to parse PDF file: {str(e)}"
-            )
-    elif ext == "docx":
-        try:
-            try:
-                import docx
-                from io import BytesIO
-                doc = docx.Document(BytesIO(contents))
-                parsed_text = "\n".join([para.text for para in doc.paragraphs])
-            except ImportError:
-                parsed_text = contents.decode("utf-8", errors="ignore")
-        except Exception as e:
-            parsed_text = contents.decode("utf-8", errors="ignore")
-    else:
-        # Standard txt decode
-        parsed_text = contents.decode("utf-8", errors="ignore")
-        
-    if not parsed_text.strip():
-        parsed_text = f"Resume details parsed from {file.filename}. Primary role tech stacks detected."
-        
+    try:
+        parsed_text = await run_in_threadpool(extract_resume_text, contents, ext)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Could not read this resume. Upload a searchable PDF, DOCX or UTF-8 text file with selectable text.") from exc
+
     # Extract structural details
     skills = extract_skills_from_text(parsed_text)
     experience, education = parse_experience_and_education(parsed_text)
     resume_context = await parse_resume_to_structured_context(parsed_text)
     
     # ── ATS Scoring ────────────────────────────────────────────────────────────
-    ats_result = None
+    ats_result = role_for_ats = None
     if settings.ATS_ENABLED:
         try:
             # Determine role context from user's most recent interview or default
@@ -154,31 +140,20 @@ async def upload_resume(
             # ATS scoring is non-critical — don't fail the upload
             import logging
             logging.getLogger(__name__).warning(f"ATS scoring failed (non-critical): {e}")
-            ats_result = {
-                "score": 0,
-                "matched_keywords": skills[:10],
-                "missing_keywords": [],
-                "section_scores": {},
-                "suggestions": ["ATS scoring temporarily unavailable."],
-                "summary": "Resume uploaded successfully.",
-            }
-    
-    # Save to MongoDB
+
     db = get_database()
-    
-    # Remove existing resume for user if any
-    await db["resumes"].delete_many({"user_id": ObjectId(current_user["id"])})
-    
+    owner = {"user_id": ObjectId(current_user["id"])}
+    await db["resumes"].create_index("user_id", unique=True)
     resume_doc = {
         "user_id": ObjectId(current_user["id"]),
         "filename": file.filename,
         "parsed_text": parsed_text,
-        "skills": skills if skills else ["General TechStack"],
+        "skills": skills,
         "experience": experience,
         "education": education,
         "resume_context": resume_context,
         "uploaded_at": datetime.utcnow(),
-        # ATS fields (NEW)
+        "ats_role": role_for_ats if ats_result else None,
         "ats_score": ats_result["score"] if ats_result else None,
         "ats_matched_keywords": ats_result["matched_keywords"] if ats_result else [],
         "ats_missing_keywords": ats_result["missing_keywords"] if ats_result else [],
@@ -187,10 +162,9 @@ async def upload_resume(
         "ats_summary": ats_result["summary"] if ats_result else "",
     }
     
-    result = await db["resumes"].insert_one(resume_doc)
-    
-    # Return output schema
-    created = await db["resumes"].find_one({"_id": result.inserted_id})
+    created = await db["resumes"].find_one_and_replace(
+        owner, resume_doc, upsert=True, return_document=ReturnDocument.AFTER
+    )
     created["id"] = str(created["_id"])
     return created
 
@@ -210,7 +184,11 @@ async def analyze_resume_ats(
     role: str = "Software Engineer",
     current_user: dict = Depends(get_current_user)
 ):
-    """Re-run ATS scoring on the existing resume for a specific role."""
+    if not settings.ATS_ENABLED:
+        raise HTTPException(status_code=503, detail="Resume scoring is disabled.")
+    role = role.strip()
+    if not role or len(role) > 100:
+        raise HTTPException(status_code=422, detail="Enter a valid job title.")
     db = get_database()
     resume = await db["resumes"].find_one({"user_id": ObjectId(current_user["id"])})
     if not resume:
@@ -223,9 +201,10 @@ async def analyze_resume_ats(
     ats_result = calculate_ats_score(parsed_text, role)
     
     # Update in MongoDB
-    await db["resumes"].update_one(
-        {"_id": resume["_id"]},
+    updated = await db["resumes"].update_one(
+        {"_id": resume["_id"], "uploaded_at": resume["uploaded_at"]},
         {"$set": {
+            "ats_role": role,
             "ats_score": ats_result["score"],
             "ats_matched_keywords": ats_result["matched_keywords"],
             "ats_missing_keywords": ats_result["missing_keywords"],
@@ -235,6 +214,8 @@ async def analyze_resume_ats(
         }}
     )
     
+    if not updated.matched_count:
+        raise HTTPException(status_code=409, detail="Resume changed. Reload and retry.")
     return ats_result
 
 

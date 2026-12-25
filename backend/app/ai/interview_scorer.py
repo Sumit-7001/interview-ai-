@@ -3,12 +3,13 @@ Interview Scorer — Type-weighted final scoring engine.
 
 Different interview types use different score weights:
   Technical:  emphasises technical knowledge & answer quality
-  HR:         emphasises communication & confidence
+  HR:         emphasises communication & answer quality
   Behavioral: emphasises answer structure & semantic relevance
 
 Weights are fully configurable via the SCORE_WEIGHTS dict.
 """
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -28,14 +29,12 @@ SCORE_WEIGHTS: Dict[str, Dict[str, float]] = {
         "answer_quality": 0.20,
         "semantic_relevance": 0.15,
         "communication": 0.10,
-        "confidence": 0.10,
         "eye_contact": 0.10,
         "speech_quality": 0.10,
     },
     "HR": {
         "communication": 0.25,
         "answer_quality": 0.20,
-        "confidence": 0.15,
         "semantic_relevance": 0.15,
         "eye_contact": 0.10,
         "speech_quality": 0.10,
@@ -45,7 +44,6 @@ SCORE_WEIGHTS: Dict[str, Dict[str, float]] = {
         "answer_quality": 0.25,
         "semantic_relevance": 0.20,
         "communication": 0.20,
-        "confidence": 0.10,
         "eye_contact": 0.10,
         "speech_quality": 0.10,
         "technical_knowledge": 0.05,
@@ -58,7 +56,6 @@ _DEFAULT_WEIGHTS = {
     "answer_quality": 0.20,
     "semantic_relevance": 0.15,
     "communication": 0.15,
-    "confidence": 0.10,
     "eye_contact": 0.10,
     "speech_quality": 0.10,
 }
@@ -76,7 +73,7 @@ class FinalScoreResult(BaseModel):
 
 def _derive_dimension_scores(
     questions: List[Dict[str, Any]],
-    eye_contact_avg: float,
+    eye_contact_avg: Optional[float],
 ) -> Dict[str, float]:
     """
     Extract raw dimension scores from per-question evaluation data.
@@ -85,7 +82,7 @@ def _derive_dimension_scores(
     answered = [q for q in questions if q.get("evaluation")]
 
     if not answered:
-        return {k: 65.0 for k in _DEFAULT_WEIGHTS}
+        return {}
 
     # Aggregate per-question scores
     llm_scores: List[float] = []
@@ -93,45 +90,38 @@ def _derive_dimension_scores(
     clarity_scores: List[float] = []
     technical_scores: List[float] = []
     speech_quality_scores: List[float] = []
-    confidence_scores: List[float] = []
 
     for q in answered:
         ev = q.get("evaluation", {})
         vm = q.get("voice_metrics", {})
 
-        llm_scores.append(float(ev.get("score", 70)))
-        semantic_scores.append(float(ev.get("semantic_score", 55)))
-        clarity_scores.append(float(ev.get("clarity", 70)))
-        technical_scores.append(float(ev.get("technical_depth", 70)))
+        for values, value in (
+            (llm_scores, ev.get("score")),
+            (semantic_scores, ev.get("semantic_score", ev.get("relevance"))),
+            (clarity_scores, ev.get("clarity")),
+            (technical_scores, ev.get("technical_depth")),
+        ):
+            if isinstance(value, (float, int)) and 0 <= value <= 100:
+                values.append(value)
 
         # Speech quality from voice metrics
-        speed = vm.get("speaking_speed", 130) if vm else 130
-        fillers = vm.get("filler_words_count", 3) if vm else 3
-        # Ideal speed ~120-150 wpm, fewer fillers = better
-        speed_score = max(0, 100 - abs(speed - 135) * 0.5)
-        filler_penalty = min(40, fillers * 5)
-        speech_quality_scores.append(max(0, speed_score - filler_penalty))
+        if vm and vm.get("speaking_speed") is not None:
+            speed_score = max(0, 100 - abs(vm["speaking_speed"] - 135) * 0.5)
+            filler_penalty = min(40, (vm.get("filler_words_count") or 0) * 5)
+            speech_quality_scores.append(max(0, speed_score - filler_penalty))
 
-        # Confidence approximation from emotion (neutral/happy = confident)
-        em = q.get("emotion_summary", {})
-        if em:
-            confidence_val = em.get("neutral", 0) + em.get("happy", 0)
-            confidence_scores.append(min(100.0, float(confidence_val)))
-        else:
-            confidence_scores.append(65.0)
-
-    def avg(lst: List[float]) -> float:
-        return sum(lst) / len(lst) if lst else 65.0
-
-    return {
-        "technical_knowledge": avg(technical_scores),
-        "answer_quality": avg(llm_scores),
-        "semantic_relevance": avg(semantic_scores),
-        "communication": avg(clarity_scores),
-        "confidence": avg(confidence_scores),
-        "eye_contact": float(eye_contact_avg),
-        "speech_quality": avg(speech_quality_scores),
+    # A facial expression alone is not a confidence measurement.
+    metrics = {
+        "technical_knowledge": technical_scores,
+        "answer_quality": llm_scores,
+        "semantic_relevance": semantic_scores,
+        "communication": clarity_scores,
+        "speech_quality": speech_quality_scores,
     }
+    dimensions = {name: sum(values) / len(values) for name, values in metrics.items() if values}
+    if eye_contact_avg is not None:
+        dimensions["eye_contact"] = eye_contact_avg
+    return dimensions
 
 
 def _apply_weights(
@@ -140,38 +130,25 @@ def _apply_weights(
 ) -> int:
     """Apply type-specific weights to dimension scores → overall score."""
     weights = SCORE_WEIGHTS.get(interview_type, _DEFAULT_WEIGHTS)
-    weighted_sum = sum(
-        dimensions.get(dim, 65.0) * weight
-        for dim, weight in weights.items()
-    )
-    return max(0, min(100, round(weighted_sum)))
+    measured = {key: weight for key, weight in weights.items() if key in dimensions}
+    total = sum(dimensions[key] * weight for key, weight in measured.items())
+    return max(0, min(100, round(total / (sum(measured.values()) or 1))))
 
 
-# ── Mock Feedback ─────────────────────────────────────────────────────────────
-
-def _mock_feedback(
-    role: str,
-    interview_type: str,
-    overall_score: int,
-    eye_contact_avg: float,
-) -> Dict[str, Any]:
+def _local_feedback(answered):
+    """Summarize the saved answers when final feedback generation fails."""
+    tips = [tip for q in answered for tip in (q["evaluation"].get("improvements") or [])
+            if isinstance(tip, str) and tip.strip()]
+    scores = [(q["evaluation"]["score"], i) for i, q in enumerate(answered, 1)
+              if isinstance(q["evaluation"].get("score"), (float, int))]
+    summary = [f"You completed {len(answered)} response{'s' if len(answered) != 1 else ''}."]
+    if scores:
+        best, number = max(scores)
+        summary.append(f"Your highest practice score was {best}/100 on question {number}.")
     return {
-        "what_went_well": [
-            "Demonstrated solid foundational knowledge across the key question areas.",
-            "Maintained a clear and structured approach to answering most questions.",
-            f"Showed good presence with approximately {eye_contact_avg:.0f}% eye contact throughout.",
-        ],
-        "areas_to_improve": [
-            "Incorporate more real-world, production-level examples to back up theoretical answers.",
-            "Reduce filler words (um, uh, like) to project greater confidence and clarity.",
-            "Work on developing more comprehensive answers — aim for the STAR structure.",
-        ],
-        "recommendations": (
-            f"For a {role} role in a {interview_type} interview, focus on building practical depth. "
-            "Review system design fundamentals and practice explaining your past projects with specific metrics "
-            "(e.g. reduced latency by X%, improved throughput by Y%). "
-            "Tools like Pramp or interviewing.io offer mock interview practice with real engineers."
-        ),
+        "what_went_well": summary,
+        "areas_to_improve": list(dict.fromkeys(tips))[:4] or ["Explain your reasoning and include a specific example."],
+        "recommendations": "Review the transcript, check your facts and try answering again with a concrete outcome.",
     }
 
 
@@ -180,7 +157,7 @@ def _mock_feedback(
 async def calculate_final_score(
     questions_data: List[Dict[str, Any]],
     interview_type: str,
-    eye_contact_avg: float,
+    eye_contact_avg: Optional[float],
     role: str = "Software Engineer",
 ) -> Dict[str, Any]:
     """
@@ -192,7 +169,7 @@ async def calculate_final_score(
       - feedback: Dict (what_went_well, areas_to_improve, recommendations)
     """
     logger.info(
-        "Calculating final score for %s interview (type=%s, eye=%.1f%%)",
+        "Calculating final score for %s interview (type=%s, eye=%s)",
         role,
         interview_type,
         eye_contact_avg,
@@ -218,13 +195,16 @@ async def calculate_final_score(
 
     # Generate LLM feedback
     answered = [q for q in questions_data if q.get("evaluation")]
-    eval_summary = "\n\n".join(
-        f"Q: {q.get('question_text', 'N/A')}\n"
-        f"Score: {q.get('evaluation', {}).get('score', '?')}/100\n"
-        f"Semantic: {q.get('evaluation', {}).get('semantic_score', '?')}\n"
-        f"Feedback: {q.get('evaluation', {}).get('feedback', 'N/A')}"
-        for q in answered[:5]  # Limit to 5 to keep prompt concise
-    )
+    # Give final answers the same prompt budget as opening questions.
+    summary_lines = []
+    allowance = max(100, 7200 // max(1, len(answered)))
+    for number, q in enumerate(answered, 1):
+        ev = q["evaluation"]
+        source = "structure estimate" if ev.get("estimated") else "evaluated"
+        question = str(q.get("question_text") or "")[:allowance // 3]
+        note = str(ev.get("feedback") or "")[:allowance // 2]
+        summary_lines.append(f"Q{number} ({source}, {ev.get('score', '?')}/100): {question}\n{note}")
+    eval_summary = "\n\n".join(summary_lines)
 
     prompt = final_feedback_prompt(
         eval_summary=eval_summary,
@@ -233,18 +213,25 @@ async def calculate_final_score(
         eye_contact_avg=eye_contact_avg,
         overall_score=overall_score,
     )
-    llm_data = await call_llm_json(prompt, max_new_tokens=768)
+    try:
+        llm_data = await asyncio.wait_for(call_llm_json(prompt, max_new_tokens=768), timeout=30)
+    except (asyncio.TimeoutError, ValueError, OSError):
+        llm_data = None
 
-    if llm_data and all(k in llm_data for k in ("what_went_well", "areas_to_improve", "recommendations")):
+    if (isinstance(llm_data, dict) and isinstance(llm_data.get("recommendations"), str)
+            and all(isinstance(llm_data.get(k), list) and all(isinstance(s, str) for s in llm_data[k])
+                    for k in ("what_went_well", "areas_to_improve"))):
         feedback = {
             "what_went_well": llm_data.get("what_went_well", []),
             "areas_to_improve": llm_data.get("areas_to_improve", []),
             "recommendations": llm_data.get("recommendations", ""),
         }
     else:
-        logger.warning("LLM feedback generation failed — using mock feedback")
-        feedback = _mock_feedback(role, interview_type, overall_score, eye_contact_avg)
+        logger.warning("LLM feedback generation failed — using saved answers")
+        feedback = _local_feedback(answered)
 
+    if any(q["evaluation"].get("estimated") for q in answered):
+        feedback["estimated"] = True
     return {
         "overall_score": overall_score,
         "scores_breakdown": scores_breakdown,

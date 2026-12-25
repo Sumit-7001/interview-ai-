@@ -4,12 +4,12 @@ AI Router — /api/ai/* endpoints
 Provides:
   GET  /api/ai/health            — AI service availability status
   POST /api/ai/generate-question — On-demand question generation (testing/preview)
-  POST /api/emotion/analyze      — Real-time webcam frame emotion + eye-contact analysis
 
 SECURITY: No secrets are ever returned in responses.
 """
 
 import asyncio
+import os
 import logging
 from typing import Optional
 
@@ -19,12 +19,11 @@ from pydantic import BaseModel
 from app.ai.hf_client import hf_client
 from app.ai.question_generator import generate_questions
 from app.config import settings
+from app.services.cv_service import CV_LIBS_AVAILABLE, MODEL_PATH
 from app.services.auth_service import get_current_user
 
 router = APIRouter(prefix="/api/ai", tags=["AI Services"])
 
-# Separate router for emotion endpoint (mounted at /api prefix in main.py)
-emotion_router = APIRouter(prefix="/api/emotion", tags=["Emotion Analysis"])
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +39,8 @@ async def ai_health_check():
     has_groq = bool(settings.GROQ_API_KEY and settings.GROQ_API_KEY.strip())
     has_token = bool(settings.HF_TOKEN and settings.HF_TOKEN.strip())
     mock_mode = settings.AI_MOCK_MODE
+    eye_status = "available" if CV_LIBS_AVAILABLE else "unavailable"
+    emotion_status = eye_status if os.path.isfile(MODEL_PATH) else "unavailable"
 
     if mock_mode:
         return {
@@ -47,24 +48,19 @@ async def ai_health_check():
             "fallback_llm": "mock",
             "whisper": "mock",
             "embedding": "mock",
-            "emotion_detection": "checking",
-            "eye_contact": "available",
+            "emotion_detection": emotion_status,
+            "eye_contact": eye_status,
             "mock_mode": True,
         }
 
     if has_groq:
-        try:
-            from app.services.cv_service import CV_LIBS_AVAILABLE
-            emotion_status = "available" if CV_LIBS_AVAILABLE else "unavailable"
-        except Exception:
-            emotion_status = "unavailable"
         return {
             "llm": "available",
             "fallback_llm": "available",
             "whisper": "available",
             "embedding": "available",
             "emotion_detection": emotion_status,
-            "eye_contact": "available",
+            "eye_contact": eye_status,
             "provider": "groq",
             "mock_mode": False,
         }
@@ -75,8 +71,8 @@ async def ai_health_check():
             "fallback_llm": "unavailable",
             "whisper": "unavailable",
             "embedding": "unavailable",
-            "emotion_detection": "checking",
-            "eye_contact": "available",
+            "emotion_detection": emotion_status,
+            "eye_contact": eye_status,
             "mock_mode": False,
             "note": "AI keys not configured. AI services running in fallback mode.",
         }
@@ -89,20 +85,13 @@ async def ai_health_check():
         hf_client.health_check(settings.HF_EMBEDDING_MODEL, model_type="embedding"),
     )
 
-    # Check DeepFace availability locally
-    try:
-        from app.services.cv_service import CV_LIBS_AVAILABLE
-        emotion_status = "available" if CV_LIBS_AVAILABLE else "unavailable"
-    except Exception:
-        emotion_status = "unavailable"
-
     return {
         "llm": llm_status,
         "fallback_llm": fallback_status,
         "whisper": whisper_status,
         "embedding": embed_status,
         "emotion_detection": emotion_status,
-        "eye_contact": "available",
+        "eye_contact": eye_status,
         "mock_mode": False,
     }
 
@@ -145,57 +134,3 @@ async def preview_questions(
             status_code=503,
             detail="AI service temporarily unavailable. Please try again.",
         )
-
-
-# ── Emotion Analysis Endpoint ─────────────────────────────────────────────────
-
-class EmotionRequest(BaseModel):
-    frame: str  # base64-encoded JPEG/PNG webcam frame (with or without data URI header)
-
-
-@emotion_router.post("/analyze")
-async def analyze_emotion_frame(
-    payload: EmotionRequest,
-    current_user: dict = Depends(get_current_user),
-):
-    """
-    Real-time facial emotion + eye-contact analysis from a webcam frame.
-
-    Accepts a base64-encoded image frame (640x480 or 320x240 JPEG).
-    Returns dominant emotion, per-emotion probabilities, eyes-open status,
-    eye-contact alignment score, and face-detected flag.
-
-    Called by CameraPanel every ~1.5 seconds during an active recording session.
-    """
-    try:
-        from app.services.cv_service import analyze_emotion
-
-        frame_b64 = payload.frame
-        if not frame_b64:
-            raise HTTPException(status_code=422, detail="No frame data provided.")
-
-        dominant, probs, eyes_detected, eye_contact_score, face_detected = await analyze_emotion(frame_b64)
-
-        return {
-            "dominant_emotion": dominant,
-            "emotion_probabilities": probs,
-            "eyes_detected": eyes_detected,
-            "eye_contact_score": eye_contact_score,
-            "face_detected": face_detected,
-        }
-
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("Emotion analysis endpoint error: %s", exc, exc_info=True)
-        # Return a neutral fallback so the UI stays responsive rather than crashing
-        return {
-            "dominant_emotion": "neutral",
-            "emotion_probabilities": {
-                "neutral": 100.0, "happy": 0.0, "sad": 0.0,
-                "angry": 0.0, "fear": 0.0, "surprise": 0.0, "disgust": 0.0,
-            },
-            "eyes_detected": True,
-            "eye_contact_score": 85.0,
-            "face_detected": True,
-        }
