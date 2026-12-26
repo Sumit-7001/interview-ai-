@@ -28,6 +28,9 @@ export const getSoftGeminiVoice = (overrideVoiceName = null, ignoreSaved = false
     }
   }
 
+  const natural = voices.find(v => /^en[-_]/i.test(v.lang) && /natural|premium|enhanced|neural/i.test(v.name));
+  if (natural) return natural;
+
   // 2. High-priority soft, warm, natural voices (macOS & Browser neural voices)
   const softVoiceKeywords = [
     // Soft Google / Natural voices (Chrome / Edge)

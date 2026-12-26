@@ -1,17 +1,19 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { RotateCcw, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { getSoftGeminiVoice, speakText, stopSpeech } from '../lib/interviewAudio';
 
-export default function InterviewerVoice({ question, disabled, quiet, speaking, onSpeaking }) {
+export default function InterviewerVoice({ ref, question, disabled, quiet, conversation, speaking, onSpeaking, onFinished, onInterrupt }) {
   const active = useRef(null);
   const lastRead = useRef(null);
+  const completed = useRef(null);
   const [notice, setNotice] = useState('');
   const dialog = useRef(null);
   const [preference, setPreference] = useState(null);
-  const enabled = preference ?? !quiet;
+  const enabled = conversation || (preference ?? !quiet);
   const [voice, setVoice] = useState(() => localStorage.getItem('ai_selected_voice') || '');
   const [rate, setRate] = useState(() => Number(localStorage.getItem('ai_voice_rate')) || .92);
   const [pitch, setPitch] = useState(() => Number(localStorage.getItem('ai_voice_pitch')) || 1);
+  const [language, setLanguage] = useState(() => localStorage.getItem('interview-language') || '');
   const [voices, setVoices] = useState([]);
   const synth = window.speechSynthesis;
 
@@ -32,12 +34,13 @@ export default function InterviewerVoice({ question, disabled, quiet, speaking, 
     onSpeaking(false);
     stopSpeech();
   }
-  function play() {
+  function play(preview = false) {
     stop();
-    lastRead.current = question;
+    if (!preview) lastRead.current = question;
     setNotice('');
     const utterance = speakText(question, { voiceName: voice, rate, pitch });
     if (!utterance) {
+      onInterrupt();
       setNotice('Voice unavailable. You can still read the question.');
       return;
     }
@@ -49,6 +52,11 @@ export default function InterviewerVoice({ question, disabled, quiet, speaking, 
       if (active.current !== utterance) return;
       active.current = null;
       onSpeaking(false);
+      if (!preview && event.type === 'end') {
+        completed.current = question;
+        onFinished();
+      }
+      if (event.type === 'error') onInterrupt();
       if (event.error && !['interrupted', 'canceled'].includes(event.error)) {
         setNotice('Audio paused. Select replay to try again.');
       }
@@ -57,6 +65,13 @@ export default function InterviewerVoice({ question, disabled, quiet, speaking, 
     utterance.addEventListener('end', finish);
   }
 
+  useImperativeHandle(ref, () => ({
+    readIfNeeded() {
+      if (!synth || !enabled || !question || completed.current === question) return false;
+      play();
+      return Boolean(active.current);
+    },
+  }));
   const read = useEffectEvent(play);
   useEffect(() => {
     if (!question || !enabled) lastRead.current = null;
@@ -84,13 +99,13 @@ export default function InterviewerVoice({ question, disabled, quiet, speaking, 
   }
   return (
     <div className="live-voice">
-      <button disabled={disabled || !question} onClick={speaking ? stop : play}
+      <button disabled={disabled || !question} onClick={() => { onInterrupt(); if (speaking) stop(); else play(); }}
         title={speaking ? 'Stop reading' : 'Replay question'} aria-label={speaking ? 'Stop reading' : 'Replay question'}>
         {speaking ? <Square size={13} fill="currentColor"/> : <RotateCcw size={17}/>}</button>
-      <button disabled={disabled} onClick={() => { stop(); setNotice(''); setPreference(!enabled); }} title="Read questions aloud" aria-label="Read questions aloud" aria-pressed={enabled}>
+      <button disabled={disabled} onClick={() => { stop(); onInterrupt(); setNotice(''); setPreference(!enabled); }} title="Read questions aloud" aria-label="Read questions aloud" aria-pressed={enabled}>
         {enabled ? <Volume2 size={18}/> : <VolumeX size={18}/>}
       </button>
-      <button disabled={disabled} title="Voice settings" aria-label="Voice settings" onClick={() => dialog.current.showModal()}><Settings2 size={18}/></button>
+      <button disabled={disabled} title="Voice settings" aria-label="Voice settings" onClick={() => { stop(); onInterrupt(); dialog.current.showModal(); }}><Settings2 size={18}/></button>
       {notice && <span role="status">{notice}</span>}
       <dialog className="voice-settings" ref={dialog} aria-label="Voice settings" onClose={stop}>
         <header><h2>Voice settings</h2><button aria-label="Close settings" onClick={() => dialog.current.close()}><X size={19}/></button></header>
@@ -98,6 +113,19 @@ export default function InterviewerVoice({ question, disabled, quiet, speaking, 
           <select value={voice} onChange={e => save(e.target.value, rate, pitch)}>
             <option value="">Default voice</option>
             {voices.map((v, i) => <option key={i} value={v.name}>{v.name} ({v.lang})</option>)}
+          </select>
+        </label>
+        <label>Live caption language
+          <select value={language} onChange={event => {
+            setLanguage(event.target.value);
+            localStorage.setItem('interview-language', event.target.value);
+          }}>
+            <option value="">Browser default</option>
+            <option value="en-IN">English (India)</option>
+            <option value="en-US">English (US)</option>
+            <option value="bn-IN">বাংলা (ভারত)</option>
+            <option value="bn-BD">বাংলা (বাংলাদেশ)</option>
+            <option value="hi-IN">हिन्दी</option>
           </select>
         </label>
         <label>Speed · {rate.toFixed(2)}×
@@ -108,7 +136,7 @@ export default function InterviewerVoice({ question, disabled, quiet, speaking, 
         </label>
         <footer>
           <button onClick={() => save(getSoftGeminiVoice(null, true)?.name || '', .92, 1)}>Reset</button>
-          <button disabled={!question} className="action action-blue" onClick={play}>Preview question</button>
+          <button disabled={!question} className="action action-blue" onClick={() => play(true)}>Preview question</button>
         </footer>
       </dialog>
     </div>

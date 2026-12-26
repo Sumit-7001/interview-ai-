@@ -31,8 +31,49 @@ function averageFrames(frames) {
   };
 }
 
+// Speech recognition can stop updating between words. Monitor the microphone
+// locally as well, so a slow caption never cuts off someone who is talking.
+function watchSpeech(current, finish, onPause) {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  let analyser, buffer, consecutive = 0;
+  try {
+    if (Context) {
+      current.context = new Context();
+      const input = current.context.createMediaStreamSource(current.stream);
+      analyser = current.context.createAnalyser();
+      analyser.fftSize = 2048;
+      input.connect(analyser);
+      buffer = new Float32Array(analyser.fftSize);
+      current.context.resume?.().catch(() => {});
+    }
+  } catch { analyser = null; }
+  current.monitor = setInterval(() => {
+    if (current.recorder.state !== 'recording') return;
+    const now = performance.now();
+    if (analyser && current.context.state === 'running') {
+      analyser.getFloatTimeDomainData(buffer);
+      let power = 0;
+      for (const value of buffer) power += value * value;
+      const loud = Math.sqrt(power / buffer.length) > .018;
+      consecutive = loud ? consecutive + 1 : 0;
+      if (consecutive >= 4 || (loud && current.heard)) current.heard = now;
+    }
+    if (!current.heard) return;
+    const silence = now - current.heard;
+    onPause(silence >= 1150);
+    if (silence >= 2300) finish();
+  }, 100);
+}
+
+function unwatch(current) {
+  clearInterval(current.monitor);
+  current.context?.close?.().catch(() => {});
+  current.context = null;
+}
+
 function release(current) {
   if (!current) return;
+  unwatch(current);
   clearTimeout(current.deadline);
   clearTimeout(current.stopTimeout);
   if (current.recognition) {
@@ -50,6 +91,8 @@ export default function useAnswerRecorder(onDenied) {
   const samples = useRef([]);
   const active = useRef(null);
   const [phase, setPhase] = useState('idle');
+  const [pausing, setPausing] = useState(false);
+  const [captions, setCaptions] = useState(true);
   const [seconds, setSeconds] = useState(0);
   const [transcript, setTranscript] = useState('');
   const [clip, setClip] = useState(null);
@@ -69,24 +112,25 @@ export default function useAnswerRecorder(onDenied) {
     active.current = null;
     release(previous);
     setPhase('idle');
+    setPausing(false);
     setSeconds(0);
     setTranscript('');
     setClip(null);
     setError('');
   }, []);
 
-  async function start() {
+  async function start(onAnswer, questionId) {
     if (active.current) return;
     cancel();
     stopSpeech();
-    const current = {};
+    const current = { onAnswer, text: "" };
     active.current = current;
     setPhase('requesting');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       current.stream = stream;
       if (active.current !== current) { release(current); return; }
-      const recorder = new MediaRecorder(stream);
+      const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 64000 });
       current.recorder = recorder;
       const chunks = [];
       samples.current = [];
@@ -98,6 +142,7 @@ export default function useAnswerRecorder(onDenied) {
       };
       recorder.onstop = async () => {
         if (active.current !== current) return;
+        unwatch(current);
         clearTimeout(current.deadline);
         clearTimeout(current.stopTimeout);
         setPhase('processing');
@@ -115,18 +160,22 @@ export default function useAnswerRecorder(onDenied) {
         current.stream = null;
         release(current);
         if (wav.size > 44 || (wav.size && wav.type !== 'audio/wav')) {
-          setClip({ audio: wav, ...averageFrames(samples.current) });
+          const clip = { questionId, audio: wav.size > 4000000 && audio.size < wav.size ? audio : wav, ...averageFrames(samples.current) };
+          setClip(clip);
+          if (current.autoSend) current.onAnswer({ ...clip, text: current.text });
         } else {
           setError('No sound was recorded. Please try again or type your answer.');
         }
         setPhase('idle');
       };
       recorder.start(500);
+      if (onAnswer) watchSpeech(current, () => stop(true), setPausing);
       current.deadline = setTimeout(() => {
         if (active.current === current) stop();
       }, maxSeconds * 1000);
       setPhase('recording');
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      setCaptions(Boolean(Recognition));
       if (Recognition) {
         // Transcription is optional. If unavailable the server can process the audio.
         try {
@@ -134,11 +183,14 @@ export default function useAnswerRecorder(onDenied) {
           current.recognition = rec;
           rec.continuous = true;
           rec.interimResults = true;
-          rec.lang = navigator.language || 'en-IN';
+          rec.lang = localStorage.getItem('interview-language') || navigator.language || 'en-IN';
           let previous = '';
           let segment = '';
           let failed = false;
-          rec.onerror = () => { failed = true; };
+          rec.onerror = () => {
+            failed = true;
+            if (active.current === current && recorder.state === 'recording') setCaptions(false);
+          };
           rec.onend = () => {
             if (active.current !== current || recorder.state !== 'recording' || failed || !segment) return;
             previous = [previous, segment].join(' ').trim();
@@ -148,11 +200,13 @@ export default function useAnswerRecorder(onDenied) {
           rec.onresult = event => {
             if (active.current === current) {
               segment = Array.from(event.results, r => r[0].transcript).join(' ').trim();
-              setTranscript([previous, segment].join(' ').trim());
+              current.text = [previous, segment].join(' ').trim();
+              if (segment) current.heard = performance.now();
+              setTranscript(current.text);
             }
           };
           rec.start();
-        } catch { current.recognition = null; }
+        } catch { current.recognition = null; setCaptions(false); }
       }
     } catch {
       if (active.current !== current) return;
@@ -162,11 +216,13 @@ export default function useAnswerRecorder(onDenied) {
     }
   }
 
-  function stop() {
+  function stop(autoSend = false) {
     const recorder = active.current?.recorder;
     if (recorder?.state === 'recording') {
       setPhase('processing');
       const current = active.current;
+      current.autoSend = autoSend === true && !!current.onAnswer && !!current.heard;
+      unwatch(current);
       current.stopTimeout = setTimeout(() => {
         if (active.current !== current) return;
         cancel();
@@ -179,5 +235,5 @@ export default function useAnswerRecorder(onDenied) {
       }
     }
   }
-  return { samples, phase, seconds, transcript, setTranscript, clip, error, recording, start, stop, cancel };
+  return { samples, phase, pausing, captions, seconds, transcript, setTranscript, clip, error, recording, start, stop, cancel };
 }

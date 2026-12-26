@@ -251,3 +251,8 @@
   .live-stage[data-camera=true] header { margin: 6px 6px 4px; }
   .live-stage[data-camera=true] p { font-size: 10px; }
 }
+
+.live-record .live-transcript { font-size: 17px; color: var(--ink); width: 100%; line-height: 1.55; max-height: 155px; }
+.live-record .turn-status { color: var(--blue); font-weight: 550; }
+.turn-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
+.live-record .turn-controls .action { min-height: 40px; padding-inline: 14px; }

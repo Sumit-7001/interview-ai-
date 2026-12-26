@@ -88,8 +88,8 @@ function ReviewClip({ recorder, disabled, submit }) {
   </form>;
 }
 
-function Answer({ typing, changeMode, recorder, submit, disabled, draft, setDraft }) {
-  const { seconds, transcript, clip, recording, phase, error, start, stop, cancel } = recorder;
+function Answer({ conversation, begin, pause, typing, changeMode, recorder, submit, disabled, draft, setDraft }) {
+  const { seconds, transcript, clip, recording, phase, error, stop } = recorder;
   const time = n => String(n).padStart(2, '0');
   const waiting = phase !== 'idle';
   const words = draft.trim() ? draft.trim().split(/\s+/).length : 0;
@@ -111,15 +111,26 @@ function Answer({ typing, changeMode, recorder, submit, disabled, draft, setDraf
         <button type="submit" className="action action-blue" disabled={disabled || !draft.trim()}>Submit answer <ArrowRight size={16}/></button>
       </footer>
     </form> : clip ? <ReviewClip recorder={recorder} submit={submit} disabled={disabled}/> : <div className="live-record">
-      {phase === 'requesting' ? <><p>Allow microphone access to record.</p><button onClick={cancel}>Cancel</button></>
+      {phase === 'requesting' ? <><p>Allow microphone access to record.</p><button onClick={pause}>Cancel</button></>
         : phase === 'processing' ? <p role="status">Preparing recording…</p>
         : recording ? <>
           <strong role="timer"><i/>{time(Math.floor(seconds / 60))}:{time(seconds % 60)}</strong>
-          <p className="live-transcript" ref={node => { if (node) node.scrollTop = node.scrollHeight; }}>{transcript || 'Listening…'}</p>
-          <button className="action stop-recording" onClick={stop}><Square size={14} fill="currentColor"/>Stop recording</button>
+          <p className="live-transcript" aria-live="polite" ref={node => { if (node) node.scrollTop = node.scrollHeight; }}>
+            {transcript || (recorder.captions ? 'Listening…' : 'Live captions unavailable. Your recording will be transcribed after you speak.')}
+          </p>
+          <p className="turn-status" role="status">{recorder.pausing ? 'Sending soon… Keep talking to continue.' : 'Listening · Pause for 2.3 seconds to send'}</p>
+          <div className="turn-controls">
+            <button className="action stop-recording" onClick={pause}><Square size={14} fill="currentColor"/>Stop recording</button>
+            <button className="action action-blue" onClick={() => stop(true)}>Send now</button>
+          </div>
         </> : <>
-          <button className="action action-blue" disabled={disabled} onClick={start}><Mic size={18}/>Start recording</button>
-          <p>Up to 6 minutes. Review before submitting.</p>
+          {conversation ? <>
+            <button className="action action-blue" onClick={pause}>Pause conversation</button>
+            <p>The mic opens when the interviewer finishes.</p>
+          </> : <>
+            <button className="action action-blue" disabled={disabled} onClick={begin}><Mic size={18}/>Start conversation</button>
+            <p>Speak after each question. Answers send automatically after a short pause.</p>
+          </>}
         </>}
     </div>}
   </section>;
@@ -142,7 +153,52 @@ function Room({ id }) {
   const [speaking, setSpeaking] = useState(false);
   const [draft, updateDraft] = useState('');
   const [video, setVideo] = useState(false);
-  const recorder = useAnswerRecorder(() => setTyping(true));
+  const [conversation, setConversation] = useState(false);
+  const voice = useRef(null);
+  const armed = useRef(false);
+  const listenTimer = useRef(null);
+  function disarm() {
+    clearTimeout(listenTimer.current);
+    armed.current = false;
+    setConversation(false);
+  }
+  const recorder = useAnswerRecorder(() => { disarm(); setTyping(true); });
+  function pause() {
+    disarm();
+    if (recorder.recording) recorder.stop();
+    else if (recorder.phase === 'requesting') recorder.cancel();
+  }
+  function listen() {
+    if (!armed.current || document.hidden || document.querySelector('dialog[open]')) return disarm();
+    recorder.start(payload => {
+      if (!armed.current || document.hidden || document.querySelector('dialog[open]')) return disarm();
+      submit(payload);
+    }, question?.id);
+  }
+  function afterQuestion() {
+    if (!armed.current) return;
+    clearTimeout(listenTimer.current);
+    listenTimer.current = setTimeout(listen, 350);
+  }
+  function begin() {
+    armed.current = true;
+    setConversation(true);
+    if (!speaking && !voice.current?.readIfNeeded()) listen();
+  }
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden && armed.current) pause();
+    };
+    document.addEventListener('visibilitychange', hide);
+    return () => document.removeEventListener('visibilitychange', hide);
+  });
+  useEffect(() => () => { clearTimeout(listenTimer.current); armed.current = false; }, []);
+  useEffect(() => {
+    if (!armed.current) return;
+    if (error || recorder.error || (recorder.clip && phase === 'ready' && recorder.clip.questionId === question?.id)) {
+      disarm();
+    }
+  }, [error, recorder.error, recorder.clip, phase, question?.id]);
   const resetRecorder = recorder.cancel;
   const previous = useRef(null);
   const busy = phase !== 'ready';
@@ -156,6 +212,7 @@ function Room({ id }) {
     saveDraft(id, number, value);
   }
   function changeMode(text) {
+    if (text) disarm();
     if (text && !draft.trim() && recorder.clip && recorder.transcript) setDraft(recorder.transcript);
     setTyping(text);
   }
@@ -187,6 +244,7 @@ function Room({ id }) {
 
   async function leave(final, destination = '/dashboard') {
     if (sending) return;
+    pause();
     if ((unsent || final) && !await confirm({
       icon: final ? 'finish' : 'exit',
       title: final ? 'Finish interview?' : 'Leave interview?',
@@ -240,7 +298,7 @@ function Room({ id }) {
           </div>
           <header>
             <h2>{video && !recorder.recording && !speaking ? <Camera size={18}/> : <AudioLines size={19}/>}
-              {recorder.recording ? 'Recording' : speaking ? 'Speaking…' : video ? 'Your camera' : 'AI interviewer'}
+              {recorder.recording ? 'Listening…' : speaking ? 'Speaking…' : video ? 'Your camera' : 'AI interviewer'}
             </h2>
             <button role="switch" aria-checked={video} disabled={sending && !video} aria-label="Camera" onClick={() => setVideo(!video)}>
               {video ? <CameraOff size={16}/> : <Camera size={16}/>}{video ? 'Turn off' : 'Turn on camera'}
@@ -253,8 +311,8 @@ function Room({ id }) {
             <header>
               <strong>{question ? (finalQuestion ? 'Final question' : 'Question ' + number) : 'Interview'}</strong>
               {question && session.difficulty && <span className="live-level" data-level={session.difficulty}>{session.difficulty}</span>}
-              <InterviewerVoice question={question?.question_text} disabled={busy || capturing || !!recorder.clip} quiet={typing}
-                speaking={speaking} onSpeaking={setSpeaking}/>
+              <InterviewerVoice ref={voice} question={question?.question_text} disabled={busy || capturing || !!recorder.clip} quiet={typing}
+                conversation={conversation} speaking={speaking} onSpeaking={setSpeaking} onFinished={afterQuestion} onInterrupt={disarm}/>
             </header>
             {question && (showTopic || round) && <p className="live-topic">{[round, showTopic && topic].filter(Boolean).join(' · ')}</p>}
             <Prompt key={number ?? phase} text={question?.question_text || (complete ? 'You’ve answered every question.' : states[phase] || 'Check your saved progress.')}/>
@@ -263,7 +321,7 @@ function Room({ id }) {
           {error && <p className="setup-error" role="alert">{error}</p>}
           {phase === 'failed' && <button className="action action-blue" onClick={retry}>Try again</button>}
           {busy && phase !== 'failed' && question && <p className="live-status" role="status"><LoaderCircle size={17} className="animate-spin"/>{states[phase]}</p>}
-          {question && <Answer typing={typing} changeMode={changeMode} recorder={recorder} submit={submit}
+          {question && !(sending && recorder.clip) && <Answer conversation={conversation} begin={begin} pause={pause} typing={typing} changeMode={changeMode} recorder={recorder} submit={submit}
             draft={draft} setDraft={setDraft} disabled={busy}/>}
         </article>
         <Feedback history={history}/>
