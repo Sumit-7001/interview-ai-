@@ -311,7 +311,7 @@ function Room({ id }) {
             <header>
               <strong>{question ? (finalQuestion ? 'Final question' : 'Question ' + number) : 'Interview'}</strong>
               {question && session.difficulty && <span className="live-level" data-level={session.difficulty}>{session.difficulty}</span>}
-              <InterviewerVoice ref={voice} question={question?.question_text} disabled={busy || capturing || !!recorder.clip} quiet={typing}
+              <InterviewerVoice ref={voice} voiceUrl={session.elevenlabs_enabled && number ? "/api/interviews/" + id + "/voice/" + number : null} question={question?.question_text} disabled={busy || capturing || !!recorder.clip} quiet={typing}
                 conversation={conversation} speaking={speaking} onSpeaking={setSpeaking} onFinished={afterQuestion} onInterrupt={disarm}/>
             </header>
             {question && (showTopic || round) && <p className="live-topic">{[round, showTopic && topic].filter(Boolean).join(' · ')}</p>}

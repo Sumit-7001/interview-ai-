@@ -32,6 +32,7 @@ class InterviewOut(BaseModel):
     created_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     questions: List[QuestionOut]
+    elevenlabs_enabled: bool = Field(default_factory=lambda: bool(settings.ELEVENLABS_API_KEY.strip()))
     max_questions: int = Field(default_factory=lambda: settings.MAX_INTERVIEW_QUESTIONS)
     current_topic: Optional[str] = None
     difficulty: Optional[str] = None

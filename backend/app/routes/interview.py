@@ -1,3 +1,4 @@
+import httpx
 import asyncio
 import json
 import logging
@@ -7,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from bson import ObjectId
 from typing import List, Optional
 from app.database import get_database
@@ -461,3 +462,27 @@ async def delete_interview(
                 logger.warning("Could not remove interview recording for %s", id)
     return {"message": "Interview deleted successfully.", "id": id}
 
+
+
+@router.post("/api/interviews/{id}/voice/{question_id}")
+async def question_voice(id: str, question_id: int, current_user: dict = Depends(get_current_user)):
+    session = await get_interview(id, current_user)
+    pending = next((q for q in session["questions"] if q.get("answer_text") is None), None)
+    if session["status"] != "active" or not pending or pending["id"] != question_id:
+        raise HTTPException(409, "Question is no longer active.")
+    key = settings.ELEVENLABS_API_KEY.strip()
+    if not key:
+        raise HTTPException(503, "Voice is not configured.")
+    # Synthesize only the saved prompt. Never forward candidate audio or answers.
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{settings.ELEVENLABS_VOICE_ID}",
+                headers={"xi-api-key": key, "Accept": "audio/mpeg"},
+                json={"text": pending["question_text"], "model_id": "eleven_multilingual_v2"},
+            )
+        if response.is_success and response.content and response.headers.get("content-type", "").startswith("audio/"):
+            return Response(response.content, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
+    except httpx.HTTPError:
+        pass
+    raise HTTPException(503, "Voice is temporarily unavailable.")

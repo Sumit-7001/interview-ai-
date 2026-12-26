@@ -1,8 +1,12 @@
+import API from '../services/api';
 import { useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { RotateCcw, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { getSoftGeminiVoice, speakText, stopSpeech } from '../lib/interviewAudio';
 
-export default function InterviewerVoice({ ref, question, disabled, quiet, conversation, speaking, onSpeaking, onFinished, onInterrupt }) {
+export default function InterviewerVoice({ ref, voiceUrl, question, disabled, quiet, conversation, speaking, onSpeaking, onFinished, onInterrupt }) {
+  const cached = useRef(null);
+  const [provider, setProvider] = useState(() => localStorage.getItem('interviewer-provider') || 'elevenlabs');
+  const cloud = voiceUrl && provider === 'elevenlabs';
   const active = useRef(null);
   const lastRead = useRef(null);
   const completed = useRef(null);
@@ -30,6 +34,7 @@ export default function InterviewerVoice({ ref, question, disabled, quiet, conve
   }, [synth]);
 
   function stop() {
+    active.current?.dispose?.();
     active.current = null;
     onSpeaking(false);
     stopSpeech();
@@ -38,6 +43,56 @@ export default function InterviewerVoice({ ref, question, disabled, quiet, conve
     stop();
     if (!preview) lastRead.current = question;
     setNotice('');
+    if (cloud) {
+      playCloud(preview);
+      return;
+    }
+    playBrowser(preview);
+  }
+
+  async function playCloud(preview) {
+    const controller = new AbortController();
+    const player = new Audio();
+    let url;
+    const job = { dispose() {
+      controller.abort();
+      player.onended = player.onerror = null;
+      player.pause();
+      if (url) URL.revokeObjectURL(url);
+    } };
+    active.current = job;
+    onSpeaking(true);
+    function fallback() {
+      if (active.current !== job) return;
+      stop();
+      setNotice('Using browser voice');
+      playBrowser(preview);
+    }
+    try {
+      if (cached.current?.key !== voiceUrl) {
+        const { data } = await API.post(voiceUrl, null, {
+          responseType: 'blob', signal: controller.signal, timeout: 11000,
+        });
+        if (active.current !== job) return;
+        cached.current = { key: voiceUrl, data };
+      }
+      url = URL.createObjectURL(cached.current.data);
+      player.src = url;
+      player.playbackRate = rate;
+      player.onerror = fallback;
+      player.onended = () => {
+        if (active.current !== job) return;
+        stop();
+        if (!preview) {
+          completed.current = question;
+          onFinished();
+        }
+      };
+      await player.play();
+    } catch { fallback(); }
+  }
+
+  function playBrowser(preview) {
     const utterance = speakText(question, { voiceName: voice, rate, pitch });
     if (!utterance) {
       onInterrupt();
@@ -67,7 +122,7 @@ export default function InterviewerVoice({ ref, question, disabled, quiet, conve
 
   useImperativeHandle(ref, () => ({
     readIfNeeded() {
-      if (!synth || !enabled || !question || completed.current === question) return false;
+      if ((!synth && !cloud) || !enabled || !question || completed.current === question) return false;
       play();
       return Boolean(active.current);
     },
@@ -75,20 +130,21 @@ export default function InterviewerVoice({ ref, question, disabled, quiet, conve
   const read = useEffectEvent(play);
   useEffect(() => {
     if (!question || !enabled) lastRead.current = null;
-    if (!synth || !question || !enabled || disabled || lastRead.current === question) return;
+    if ((!synth && !cloud) || !question || !enabled || disabled || lastRead.current === question) return;
     const timer = setTimeout(() => {
       if (!active.current && lastRead.current !== question) read();
     }, 80);
     return () => clearTimeout(timer);
-  }, [question, enabled, synth, disabled]);
+  }, [question, enabled, synth, disabled, cloud]);
 
   useEffect(() => () => {
+    active.current?.dispose?.();
     active.current = null;
     onSpeaking(false);
     stopSpeech();
-  }, [question, disabled, enabled, onSpeaking]);
+  }, [question, disabled, enabled, onSpeaking, voiceUrl]);
 
-  if (!synth) return null;
+  if (!synth && !voiceUrl) return null;
   function save(name, speed, tone) {
     setVoice(name);
     setRate(speed);
@@ -109,12 +165,22 @@ export default function InterviewerVoice({ ref, question, disabled, quiet, conve
       {notice && <span role="status">{notice}</span>}
       <dialog className="voice-settings" ref={dialog} aria-label="Voice settings" onClose={stop}>
         <header><h2>Voice settings</h2><button aria-label="Close settings" onClick={() => dialog.current.close()}><X size={19}/></button></header>
-        <label>Interviewer voice
+        <label>Voice provider
+          <select value={cloud ? 'elevenlabs' : 'browser'} onChange={event => {
+            stop();
+            setProvider(event.target.value);
+            localStorage.setItem('interviewer-provider', event.target.value);
+          }}>
+            <option value="elevenlabs" disabled={!voiceUrl}>ElevenLabs{!voiceUrl && ' (not configured)'}</option>
+            <option value="browser">Browser voice</option>
+          </select>
+        </label>
+        {!cloud && <label>Interviewer voice
           <select value={voice} onChange={e => save(e.target.value, rate, pitch)}>
             <option value="">Default voice</option>
             {voices.map((v, i) => <option key={i} value={v.name}>{v.name} ({v.lang})</option>)}
           </select>
-        </label>
+        </label>}
         <label>Live caption language
           <select value={language} onChange={event => {
             setLanguage(event.target.value);
@@ -131,9 +197,9 @@ export default function InterviewerVoice({ ref, question, disabled, quiet, conve
         <label>Speed · {rate.toFixed(2)}×
           <input type="range" min=".6" max="1.5" step=".01" value={rate} onChange={e => save(voice, Number(e.target.value), pitch)}/>
         </label>
-        <label>Pitch · {pitch.toFixed(2)}
+        {!cloud && <label>Pitch · {pitch.toFixed(2)}
           <input type="range" min=".6" max="1.5" step=".01" value={pitch} onChange={e => save(voice, rate, Number(e.target.value))}/>
-        </label>
+        </label>}
         <footer>
           <button onClick={() => save(getSoftGeminiVoice(null, true)?.name || '', .92, 1)}>Reset</button>
           <button disabled={!question} className="action action-blue" onClick={() => play(true)}>Preview question</button>
