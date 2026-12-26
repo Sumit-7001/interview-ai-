@@ -464,8 +464,21 @@ async def delete_interview(
 
 
 
+INTERVIEW_VOICES = {
+    "Alice": "Xb7hH8MSUJpSbSDYk0k2",
+    "Sarah": "EXAVITQu4vr4xnSDxMaL",
+    "Jessica": "cgSgspJ2msm6clMCkdW9",
+    "Brian": "nPczCjzI2devNBz1zQrb",
+    "Roger": "CwhRBWXzGAHq8TQ4Fs17",
+}
+
+
 @router.post("/api/interviews/{id}/voice/{question_id}")
-async def question_voice(id: str, question_id: int, current_user: dict = Depends(get_current_user)):
+async def question_voice(id: str, question_id: int, current_user: dict = Depends(get_current_user),
+                         voice: str = "default"):
+    voice_id = settings.ELEVENLABS_VOICE_ID if voice == "default" else INTERVIEW_VOICES.get(voice)
+    if not voice_id:
+        raise HTTPException(422, "Unknown interviewer voice.")
     session = await get_interview(id, current_user)
     pending = next((q for q in session["questions"] if q.get("answer_text") is None), None)
     if session["status"] != "active" or not pending or pending["id"] != question_id:
@@ -477,7 +490,7 @@ async def question_voice(id: str, question_id: int, current_user: dict = Depends
     try:
         async with httpx.AsyncClient(timeout=8) as client:
             response = await client.post(
-                f"https://api.elevenlabs.io/v1/text-to-speech/{settings.ELEVENLABS_VOICE_ID}",
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
                 headers={"xi-api-key": key, "Accept": "audio/mpeg"},
                 json={"text": pending["question_text"], "model_id": "eleven_multilingual_v2"},
             )

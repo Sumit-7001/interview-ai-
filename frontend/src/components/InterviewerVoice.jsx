@@ -4,7 +4,15 @@ import { RotateCcw, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react'
 import { getSoftGeminiVoice, speakText, stopSpeech } from '../lib/interviewAudio';
 
 export default function InterviewerVoice({ ref, voiceUrl, question, disabled, quiet, conversation, speaking, onSpeaking, onFinished, onInterrupt }) {
-  const cached = useRef(null);
+  const cached = useRef(new Map());
+  const [speaker, setSpeaker] = useState(() => localStorage.getItem('elevenlabs-speaker') || 'default');
+  function selectSpeaker(name) {
+    stop();
+    setNotice('');
+    setSpeaker(name);
+    localStorage.setItem('elevenlabs-speaker', name);
+  }
+  useEffect(() => { cached.current.clear(); }, [voiceUrl]);
   const [provider, setProvider] = useState(() => localStorage.getItem('interviewer-provider') || 'elevenlabs');
   const cloud = voiceUrl && provider === 'elevenlabs';
   const active = useRef(null);
@@ -69,14 +77,14 @@ export default function InterviewerVoice({ ref, voiceUrl, question, disabled, qu
       playBrowser(preview);
     }
     try {
-      if (cached.current?.key !== voiceUrl) {
+      if (!cached.current.has(speaker)) {
         const { data } = await API.post(voiceUrl, null, {
-          responseType: 'blob', signal: controller.signal, timeout: 11000,
+          params: { voice: speaker }, responseType: 'blob', signal: controller.signal, timeout: 11000,
         });
         if (active.current !== job) return;
-        cached.current = { key: voiceUrl, data };
+        cached.current.set(speaker, data);
       }
-      url = URL.createObjectURL(cached.current.data);
+      url = URL.createObjectURL(cached.current.get(speaker));
       player.src = url;
       player.playbackRate = rate;
       player.onerror = fallback;
@@ -175,6 +183,17 @@ export default function InterviewerVoice({ ref, voiceUrl, question, disabled, qu
             <option value="browser">Browser voice</option>
           </select>
         </label>
+        {cloud && <label>ElevenLabs voice
+          <select value={speaker} onChange={event => selectSpeaker(event.target.value)}>
+            <option value="default">Default · George</option>
+            <optgroup label="Female">
+              <option>Alice</option><option>Sarah</option><option>Jessica</option>
+            </optgroup>
+            <optgroup label="Male">
+              <option>Brian</option><option>Roger</option>
+            </optgroup>
+          </select>
+        </label>}
         {!cloud && <label>Interviewer voice
           <select value={voice} onChange={e => save(e.target.value, rate, pitch)}>
             <option value="">Default voice</option>
@@ -201,7 +220,7 @@ export default function InterviewerVoice({ ref, voiceUrl, question, disabled, qu
           <input type="range" min=".6" max="1.5" step=".01" value={pitch} onChange={e => save(voice, rate, Number(e.target.value))}/>
         </label>}
         <footer>
-          <button onClick={() => save(getSoftGeminiVoice(null, true)?.name || '', .92, 1)}>Reset</button>
+          <button onClick={() => { selectSpeaker('default'); save(getSoftGeminiVoice(null, true)?.name || '', .92, 1); }}>Reset</button>
           <button disabled={!question} className="action action-blue" onClick={() => play(true)}>Preview question</button>
         </footer>
       </dialog>
