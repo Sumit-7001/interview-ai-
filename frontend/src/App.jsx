@@ -13,7 +13,35 @@ const ResumePage = lazy(() => import('./pages/ResumePage'));
 const InterviewHistory = lazy(() => import('./pages/InterviewHistory'));
 const InterviewSetup = lazy(() => import('./components/InterviewSetup'));
 const InterviewRoom = lazy(() => import('./pages/InterviewRoom'));
-const ReportPage = lazy(() => import('./pages/ReportPage'));
+// A long interview can outlive the build that supplied its route manifest.
+const reportRetry = 'report-module-retry';
+const ReportPage = lazy(async () => {
+  const module = await import('./pages/ReportPage').catch(() => null);
+  if (module) {
+    try { sessionStorage.removeItem(reportRetry); } catch { /* Storage is optional. */ }
+    return module;
+  }
+  return { default: ReportRecovery };
+});
+
+function ReportRecovery() {
+  useLayoutEffect(() => {
+    if (!navigator.onLine) return;
+    try {
+      const path = window.location.pathname;
+      if (sessionStorage.getItem(reportRetry) === path) return;
+      sessionStorage.setItem(reportRetry, path);
+      window.location.reload();
+    } catch { /* Offer manual recovery when storage is unavailable. */ }
+  }, []);
+
+  return <main className="min-h-screen grid place-content-center gap-4 text-center bg-cream p-6">
+    <h1 className="text-xl font-semibold" role="alert">Couldn’t open the report page</h1>
+    <p>Check your connection and reload this report.</p>
+    <button className="action action-blue" onClick={() => window.location.reload()}>Reload report</button>
+    <a href="/history" className="underline">Interview history</a>
+  </main>;
+}
 const QuestionBank = lazy(() => import('./pages/QuestionBank'));
 const AttachmentDemo = lazy(() => import('./components/AttachmentDemo'));
 

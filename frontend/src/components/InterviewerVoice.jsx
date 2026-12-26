@@ -195,6 +195,7 @@ export default function InterviewerVoice({ ref, playback, voiceUrl, question, di
       {notice && <span role="status">{notice}</span>}
       <dialog className="voice-settings" ref={dialog} aria-label="Voice settings" onClose={stop}>
         <header><h2>Voice settings</h2><button aria-label="Close settings" onClick={() => dialog.current.close()}><X size={19}/></button></header>
+        <div className="voice-fields">
         <label>Voice provider
           <select value={cloud ? 'elevenlabs' : 'browser'} onChange={event => {
             stop();
@@ -241,6 +242,7 @@ export default function InterviewerVoice({ ref, playback, voiceUrl, question, di
         {!cloud && <label>Pitch · {pitch.toFixed(2)}
           <input type="range" min=".6" max="1.5" step=".01" value={pitch} onChange={e => save(voice, rate, Number(e.target.value))}/>
         </label>}
+        </div>
         <footer>
           <button onClick={() => { selectSpeaker('default'); save(getSoftGeminiVoice(null, true)?.name || '', .92, 1); }}>Reset</button>
           <button disabled={!question} className="action action-blue" onClick={() => play(true)}>Preview question</button>

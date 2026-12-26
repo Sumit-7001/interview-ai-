@@ -20,7 +20,7 @@ export function readDraft(id, number) {
 function encodeAudio(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onload = () => resolve(/** @type {string} */ (reader.result).split(',')[1]);
     reader.onerror = reject;
     reader.readAsDataURL(blob);
   });
@@ -213,7 +213,7 @@ export default function useInterviewSession(id) {
         // Large recordings can exceed the socket frame limit after base64 encoding.
         if (socket && (!audio || audio.size < 8 * 1024 * 1024)) {
           const audio_b64 = audio ? await encodeAudio(audio) : '';
-          if (!signal.aborted && socket && action === 'submitting') {
+          if (!signal.aborted && socket && /** @type {string} */ (action) === 'submitting') {
             send({ type: 'answer', question_id: questionId, text, audio_b64, emotion, eye_contact: eye });
           }
           return;

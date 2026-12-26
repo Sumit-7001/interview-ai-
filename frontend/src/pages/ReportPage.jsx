@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, Link, Navigate } from 'react-router-dom';
 import { 
   ArrowLeft, 
@@ -6,12 +6,13 @@ import {
   CheckCircle2, 
   AlertTriangle, 
   Sparkles,
-  Award,
+  ChevronDown, Clock3, CalendarDays, ListChecks, Target, ArrowRight,
   Mic,
   Eye,
   Activity,
   Smile
 } from 'lucide-react';
+import './ReportPage.css';
 import Sidebar from '../components/Sidebar';
 import { useAlert } from '../context/AlertContext';
 import API from '../services/api';
@@ -115,222 +116,116 @@ function SessionReport({ id }) {
 
   const feedback = report.feedback || {};
 
-  return (
-    <div className="min-h-screen flex bg-cream">
-      <Sidebar />
+  const answers = (report.questions || []).filter(q => q.answer_text != null);
+  const estimated = feedback.estimated || answers.some(q => q.evaluation?.estimated);
+  const date = report.completed_at || report.created_at;
+  const duration = report.duration_seconds;
+  const score = report.overall_score;
+  const next = { role: report.role, level: report.experience_level, domain: report.company_domain, type: report.interview_type };
 
-      {/* Main Panel */}
-      <main className="flex-1 p-8 md:p-12 overflow-y-auto max-w-7xl">
-        
-        {/* Header */}
-        <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-cream-border/60">
-          <div className="flex items-center gap-3">
-            <Link to="/history" className="text-gray-400 hover:text-midnight">
-              <ArrowLeft size={22} />
-            </Link>
-            <div>
-              <h1 className="font-display font-extrabold text-3xl text-midnight">Interview Evaluation</h1>
-              <p className="text-gray-500 text-sm mt-0.5">
-                Practice diagnostics for <b>{report.role}</b> ({report.experience_level} Level)
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={handleDownloadPDF}
-            disabled={downloading}
-            className="btn-primary py-3 px-6 shadow-glow font-semibold text-xs flex items-center gap-2"
-          >
-            <Download size={14} />
-            <span>{downloading ? 'Exporting...' : 'Download PDF Report'}</span>
+  return <div className="evaluation-shell">
+    <Sidebar/>
+    <main className="evaluation">
+      <header>
+        <div>
+          <Link to="/history"><ArrowLeft size={15}/> Interview history</Link>
+          <h1>Interview Evaluation</h1>
+        </div>
+        <div className="ev-actions">
+          <button disabled={downloading} className="action" onClick={handleDownloadPDF}>
+            <Download size={16}/>{downloading ? 'Exporting…' : 'Download PDF Report'}
           </button>
+          <Link className="action action-blue" to="/interview/new" state={next}>Practice again <ArrowRight size={16}/></Link>
         </div>
+      </header>
 
-        {/* Dashboard Grid Row 1: Ring rating & Radar Plot */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-10">
-          
-          {/* Ring Score Rating Card */}
-          <div className="glass-card p-8 border border-cream-border/60 flex flex-col items-center justify-center text-center">
-            <span className="text-xs font-semibold tracking-wider text-gray-400 uppercase">Overall Rating Score</span>
-            
-            {/* Circular score display ring */}
-            <div className="relative w-44 h-44 mt-6 flex items-center justify-center">
-              {/* Outer SVG Circle */}
-              <svg className="w-full h-full transform -rotate-90">
-                <circle 
-                  cx="88" cy="88" r="74" 
-                  stroke="#F3F4F6" strokeWidth="12" fill="transparent"
-                />
-                <circle 
-                  cx="88" cy="88" r="74" 
-                  stroke="#7C3AED" strokeWidth="12" fill="transparent"
-                  strokeDasharray={2 * Math.PI * 74}
-                  strokeDashoffset={2 * Math.PI * 74 * (1 - (report.overall_score || 0) / 100)}
-                  strokeLinecap="round"
-                  className="transition-all duration-1000 ease-out"
-                />
-              </svg>
-              <div className="absolute flex flex-col items-center">
-                <span className="font-display font-black text-4xl text-midnight">{report.overall_score}</span>
-                <span className="text-xs font-semibold text-gray-500 mt-0.5">/ 100</span>
-              </div>
-            </div>
-            
-            <div className="mt-6 flex items-center gap-2 text-xs font-semibold text-green-600 bg-green-50 px-3 py-1 rounded-full border border-green-200">
-              <Award size={14} />
-              <span>{feedback.estimated ? 'Includes practice estimates' : 'Practice Session Graded'}</span>
-            </div>
-          </div>
-
-          {/* Skill Performance Matrix Radar */}
-          <div className="glass-card p-6 border border-cream-border/60 lg:col-span-2">
-            <h3 className="font-display font-bold text-lg text-midnight mb-4 flex items-center gap-1.5">
-              <Activity size={18} className="text-primary" />
-              <span>Skill Matrix Performance</span>
-            </h3>
-            {radarData.length < 3 ? <div className="grid gap-4">
-              {radarData.map(({ subject, score }) => <div key={subject}>
-                <div className="flex justify-between text-sm mb-2">{subject}<b>{score}/100</b></div>
-                <progress className="w-full accent-primary" max="100" value={score} aria-label={subject}/>
-              </div>)}
-              {feedback.estimated && <p className="text-sm text-gray-600">Local estimates reflect answer detail and structure. Technical accuracy was not verified for those answers.</p>}
-            </div> : <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <RadarChart cx="50%" cy="50%" radius="70%" data={radarData}>
-                  <PolarGrid stroke="#E5E7EB" />
-                  <PolarAngleAxis dataKey="subject" style={{ fontSize: 11, fill: '#4B5563', fontWeight: 600 }} />
-                  <PolarRadiusAxis angle={30} domain={[0, 100]} style={{ fontSize: 9 }} />
-                  <Radar name="Candidate" dataKey="score" stroke="#7C3AED" fill="#7C3AED" fillOpacity={0.18} />
-                </RadarChart>
-              </ResponsiveContainer>
-            </div>}
-          </div>
-
+      <section className="ev-hero">
+        <div className="ev-ring" style={{ '--score': (score ?? 0) + '%' }}>
+          <div><strong>{score ?? '—'}</strong>{score != null ? 'out of 100' : 'Not scored'}</div>
         </div>
-
-        {/* Dashboard Grid Row 2: Executive analysis lists */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-10">
-          {/* What went well */}
-          <div className="glass-card p-6 md:p-8 border border-cream-border/60 bg-green-50/10">
-            <h3 className="font-display font-extrabold text-lg text-green-950 mb-4 flex items-center gap-2">
-              <CheckCircle2 size={20} className="text-green-600" />
-              <span>What You Did Well</span>
-            </h3>
-            <ul className="flex flex-col gap-3.5 text-sm text-gray-600">
-              {Array.isArray(feedback.what_went_well) && feedback.what_went_well.filter(item => typeof item === "string").map((item, idx) => (
-                <li key={idx} className="flex gap-2.5 items-start">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500 shrink-0 mt-2" />
-                  <span className="leading-relaxed">{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Areas to focus */}
-          <div className="glass-card p-6 md:p-8 border border-cream-border/60 bg-amber-50/10">
-            <h3 className="font-display font-extrabold text-lg text-amber-950 mb-4 flex items-center gap-2">
-              <AlertTriangle size={20} className="text-amber-600" />
-              <span>Areas to Focus On</span>
-            </h3>
-            <ul className="flex flex-col gap-3.5 text-sm text-gray-600">
-              {Array.isArray(feedback.areas_to_improve) && feedback.areas_to_improve.filter(item => typeof item === "string").map((item, idx) => (
-                <li key={idx} className="flex gap-2.5 items-start">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-2" />
-                  <span className="leading-relaxed">{item}</span>
-                </li>
-              ))}
-            </ul>
+        <div>
+          <span className="ev-label">Overall score</span>
+          <h2>{report.role}</h2>
+          <p>{[report.interview_type, report.experience_level && report.experience_level + ' level', report.company_domain].filter(Boolean).join(' · ')}</p>
+          <div className="ev-meta">
+            {date && <span><CalendarDays/>{new Date(date).toLocaleDateString(undefined,{dateStyle:'medium'})}</span>}
+            {duration != null && <span><Clock3/>{Math.floor(duration/60)}m {duration%60}s</span>}
+            <a href="#answers"><ListChecks/>{answers.length} {answers.length === 1 ? 'answer' : 'answers'}</a>
           </div>
         </div>
+      </section>
+      {estimated && <p className="ev-info"><AlertTriangle size={17}/><span><b>Includes practice estimates</b> · These reflect answer detail and structure. Technical accuracy wasn’t verified for estimated answers.</span></p>}
 
-        {/* STUDY PLAN RECOMMENDATIONS */}
-        <div className="glass-card p-6 md:p-8 border border-cream-border/60 mb-10 bg-primary/5">
-          <h3 className="font-display font-extrabold text-lg text-midnight mb-3 flex items-center gap-2">
-            <Sparkles size={20} className="text-primary animate-pulse" />
-            <span>AI Mentorship Recommendations</span>
-          </h3>
-          <p className="text-sm text-gray-600 leading-relaxed">
-            {typeof feedback.recommendations === 'string' && feedback.recommendations}
-          </p>
+      <div className="ev-grid">
+        <section className="ev-card ev-skills">
+          <h2><Activity/> Skill breakdown</h2>
+          {radarData.length >= 3 && <div className="ev-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <RadarChart outerRadius="65%" data={radarData}>
+                <PolarGrid stroke="#dbe4fa"/>
+                <PolarAngleAxis dataKey="subject" tick={{ fontSize:11, fill:'#465976' }}/>
+                <PolarRadiusAxis domain={[0,100]} tick={false} axisLine={false}/>
+                <Radar dataKey="score" stroke="#2555ee" strokeWidth={2} fill="#386bff" fillOpacity={.16} dot={{r:3, fill:'#2555ee'}} isAnimationActive={false}/>
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>}
+          {!radarData.length && <p>No individual skill scores available.</p>}
+          {radarData.map(({subject,score}) => <label key={subject}>{subject}<b>{score}/100</b>
+            <progress max="100" value={score}/>
+          </label>)}
+        </section>
+        <div className="ev-guidance">
+          <Notes title="What you did well" icon={<CheckCircle2/>} items={feedback.what_went_well}/>
+          <Notes title="Areas to focus on" icon={<Target/>} items={feedback.areas_to_improve}/>
+          {typeof feedback.recommendations === 'string' && feedback.recommendations.trim() &&
+            <section className="ev-card ev-plan"><h2><Sparkles/> Next steps</h2><p>{feedback.recommendations}</p></section>}
         </div>
+      </div>
 
-        {/* Detailed Question lists */}
-        <div className="flex flex-col gap-6">
-          <h2 className="font-display font-extrabold text-xl text-midnight mb-2">Detailed Question Review</h2>
-          
-          {report.questions && report.questions.filter(q => q.answer_text != null).map((q, idx) => {
-            const ev = q.evaluation || {};
-            const voice = q.voice_metrics || {};
-            const emo = q.emotion_summary || {};
-            const domEmo = Object.keys(emo).length > 0 
-              ? Object.keys(emo).reduce((a, b) => emo[a] > emo[b] ? a : b)
-              : 'Not measured';
+      <section className="ev-card ev-review" id="answers">
+        <h2>Question review <span>{answers.length}</span></h2>
+        {!answers.length && <p>No answers recorded.</p>}
+        {answers.map((q,i) => <Answer key={q.id ?? i} q={q} index={i}/>)}
+      </section>
+    </main>
+  </div>;
+}
 
-            return (
-              <div key={q.id || idx} className="glass-card p-6 md:p-8 border border-cream-border/60 flex flex-col gap-4">
-                {/* Question title & score */}
-                <div className="flex justify-between items-start gap-4">
-                  <h3 className="font-display font-extrabold text-base md:text-lg text-midnight">
-                    Q{idx+1}: {q.question_text}
-                  </h3>
-                  <span className="font-display font-black text-lg text-primary bg-primary/5 border border-primary/10 px-3 py-1 rounded-xl shrink-0">
-                    {ev.score || 0} / 100
-                  </span>
-                </div>
+function Notes({ title, icon, items }) {
+  const notes = Array.isArray(items) ? items.filter(item => typeof item === 'string' && item.trim()) : [];
+  return <section className="ev-card">
+    <h2>{icon}{title}</h2>
+    {notes.length ? <ul>{notes.map((note,i) => <li key={i}>{note}</li>)}</ul> : <p>No feedback recorded for this section.</p>}
+  </section>;
+}
 
-                {/* Response transcript */}
-                <div className="bg-cream/40 p-4 rounded-xl border border-cream-border/40 text-xs text-gray-600 leading-relaxed italic">
-                  " {q.answer_text || "*No voice answer submitted*"} "
-                </div>
-
-                {/* Diagnostic metrics HUD */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-1 border-y border-cream-border/30 py-3.5 text-xs text-gray-500">
-                  <div className="flex items-center gap-2">
-                    <Eye size={16} className="text-primary" />
-                    <span>Estimated eye contact <b>{q.eye_contact_score != null ? Math.round(q.eye_contact_score) + '%' : 'Not measured'}</b></span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <Smile size={16} className="text-accent-pink" />
-                    <span>Expression estimate <b className="capitalize">{domEmo}</b></span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Mic size={16} className="text-indigo-600" />
-                    <span>Estimated speed <b>{voice.speaking_speed != null ? voice.speaking_speed + ' wpm' : 'Not measured'}</b></span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Activity size={16} className="text-green-600" />
-                    <span>Filler words in transcript <b>{voice.filler_words_count ?? 'Not measured'}</b></span>
-                  </div>
-                </div>
-
-                {/* Detailed AI evaluation */}
-                <div className="flex flex-col gap-2.5 mt-1 text-xs md:text-sm">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <span className="text-gray-400 font-semibold uppercase text-[10px] tracking-wider">Correctness & Accuracy</span>
-                      <p className="text-midnight mt-0.5">{ev.correctness ?? "N/A"}</p>
-                    </div>
-                    <div>
-                      <span className="text-gray-400 font-semibold uppercase text-[10px] tracking-wider">Completeness</span>
-                      <p className="text-midnight mt-0.5">{ev.completeness ?? ev.technical_depth ?? "N/A"}</p>
-                    </div>
-                  </div>
-                  
-                  <div className="mt-2 pt-3 border-t border-cream-border/20">
-                    <span className="text-gray-400 font-semibold uppercase text-[10px] tracking-wider">{ev.estimated ? 'Practice estimate' : 'AI Evaluation Summary'}</span>
-                    <p className="text-midnight leading-relaxed mt-0.5">{ev.feedback || "Feedback not calculated."}</p>
-                  </div>
-                </div>
-
-              </div>
-            );
-          })}
-        </div>
-
-      </main>
+function Answer({ q, index }) {
+  const ev = q.evaluation || {};
+  const voice = q.voice_metrics || {};
+  const expression = Object.entries(q.emotion_summary || {}).sort((a,b) => b[1]-a[1])[0]?.[0];
+  const metrics = [
+    [Eye,'Estimated eye contact',q.eye_contact_score != null ? Math.round(q.eye_contact_score)+'%' : null],
+    [Smile,'Expression estimate',expression],
+    [Mic,'Estimated speed',voice.speaking_speed != null ? voice.speaking_speed+' wpm' : null],
+    [Activity,'Filler words',voice.filler_words_count],
+    [CheckCircle2,'Accuracy',ev.correctness],
+    [Target,ev.completeness != null ? 'Completeness' : 'Technical depth',ev.completeness ?? ev.technical_depth],
+  ];
+  return <details open={index === 0}>
+    <summary>
+      <span>Q{index+1}</span>{q.question_text}
+      <b>{ev.score != null ? ev.score+' / 100' : 'Not scored'}</b><ChevronDown size={17}/>
+    </summary>
+    <div className="ev-detail">
+      <h3>Your answer</h3>
+      <p>{q.answer_text || 'No transcript available.'}</p>
+      <div className="ev-meta">
+        {metrics.map(([Icon,label,value]) => value != null && <span key={label}><Icon/>{label} <b>{value}</b></span>)}
+      </div>
+      <h3>{ev.estimated ? 'Practice estimate' : 'AI feedback'}</h3>
+      <p>{ev.feedback || 'Feedback unavailable.'}</p>
     </div>
-  );
-};
+  </details>;
+}
 
 export default ReportPage;

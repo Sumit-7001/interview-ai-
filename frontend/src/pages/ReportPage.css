@@ -1,0 +1,74 @@
+.evaluation-shell { display:flex; min-height:100dvh; background:#f6f8fc; color:#121f37; font-size:14px; letter-spacing:-.015em }
+.evaluation { flex:1; max-width:1340px; margin-inline:auto; padding:28px 3vw 60px; overflow-wrap:anywhere; --gap:20px; --blue:#214fe2 }
+.evaluation :where(header,h2,a,button,.ev-actions,.ev-meta,.ev-meta span,.ev-hero,.ev-info) { display:flex; align-items:center; gap:8px }
+.evaluation header { justify-content:space-between; margin-bottom:22px; flex-wrap:wrap; gap:14px }
+.evaluation header div:first-child a { color:#536580; font-weight:550; font-size:13px; width:fit-content }
+.evaluation header div:first-child a:hover,.ev-meta a:hover { color:var(--blue); text-decoration:underline }
+.evaluation h1 { font-size:clamp(24px,2.3vw,32px); letter-spacing:-.05em; font-weight:700; margin-top:4px }
+.evaluation .action { font-size:13px; min-height:42px; padding:0 17px; border-radius:13px }
+.ev-actions button { background:white; color:#213553; border:1px solid #dbe3f0 }
+.ev-actions button:hover { background:#edf3ff }
+.evaluation :is(button,summary,a):focus-visible { outline:3px solid #7395ff; outline-offset:3px }
+.evaluation p,.evaluation li { line-height:1.65; color:#4c607b; white-space:pre-line }
+.evaluation .ev-hero { padding:30px 4%; gap:32px; background:linear-gradient(100deg,#f0f6ff 15%,#eaf4ffed 45%,#d8ecff22),url('../assets/interview-valley.webp') center bottom/cover; border-radius:24px; border:1px solid #d4e4fa }
+.ev-ring { width:142px; aspect-ratio:1; flex:none; display:grid; place-items:center; border-radius:50%; background:conic-gradient(#2555ee,#568aff var(--score),#dce6f9 var(--score)); box-shadow:0 0 0 6px #ffffffa8,0 8px 24px #2555ee18 }
+.ev-ring div { display:grid; place-content:center; width:86%; height:86%; background:white; border-radius:50%; text-align:center; font-size:12px; color:#566982 }
+.ev-ring strong { color:#132449; font-size:42px; line-height:1.2; letter-spacing:-.05em }
+.ev-label { color:var(--blue); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.1em }
+.evaluation .ev-hero h2 { font-size:clamp(23px,2vw,30px); margin:4px 0 }
+.evaluation .ev-meta { flex-wrap:wrap; gap:10px 18px; font-size:13px; color:#354966; margin-top:16px }
+.ev-meta svg { width:16px; height:16px; color:var(--blue) }
+.evaluation .ev-info { align-items:flex-start; margin-top:16px; font-size:13px; color:#815013; background:#fff6e5; padding:12px 16px; border-radius:12px }
+.ev-info svg { flex:none; margin-top:2px }
+.ev-grid { display:grid; grid-template-columns:minmax(0, .9fr) minmax(0,1.1fr); gap:var(--gap); margin-block:var(--gap); align-items:start }
+.ev-guidance { display:grid; gap:var(--gap); min-width:0 }
+.ev-card { background:white; padding:clamp(18px,2vw,28px); border:1px solid #e0e7f1; border-radius:20px; box-shadow:0 5px 16px #0a306305; min-width:0 }
+.evaluation h2 { font-size:18px; letter-spacing:-.035em; font-weight:660; margin-bottom:14px }
+.ev-card h2 svg { color:var(--tone,var(--blue)); width:21px }
+.ev-guidance section:first-child { --tone:#098765 }
+.ev-guidance section:nth-child(2) { --tone:#b7670b }
+.ev-guidance li { margin:8px 0 0 18px; list-style:disc; padding-left:4px }
+.ev-guidance li::marker { color:var(--tone) }
+.ev-plan { background:linear-gradient(120deg,#e8f0ff,#f1f3ff); border-color:#d7e3ff }
+.ev-chart { height:218px; margin:-6px 0 18px }
+.ev-skills label { display:block; margin-top:14px; font-size:13px; font-weight:510 }
+.ev-skills label b { float:right; font-weight:600; font-variant-numeric:tabular-nums }
+.ev-skills progress { display:block; width:100%; height:7px; border:none; border-radius:8px; overflow:hidden; margin-top:6px; accent-color:#2555ee }
+.ev-skills progress::-webkit-progress-bar { background:#edf2fb }
+.ev-skills progress::-webkit-progress-value { background:linear-gradient(90deg,#2555ee,#719aff); border-radius:8px }
+.ev-review { scroll-margin-top:20px }
+.ev-review details { border-top:1px solid #e3eaf4 }
+.ev-review summary { display:grid; grid-template-columns:auto 1fr auto auto; align-items:center; gap:14px; padding:18px 0; font-size:15px; font-weight:580; cursor:pointer; line-height:1.55 }
+.ev-review summary::-webkit-details-marker { display:none }
+.ev-review summary:hover { color:var(--blue) }
+.ev-review summary b,.ev-review h2 span,.ev-review summary span { font-size:13px; padding:5px 9px; color:var(--blue); border-radius:9px; background:#edf3ff }
+.ev-review summary b { font-weight:600; white-space:nowrap }
+.ev-review details[open] summary svg { transform:rotate(180deg) }
+.ev-detail { background:#f6f9fe; border-radius:14px; padding:20px; margin-bottom:16px }
+.ev-detail h3 { font-weight:650; margin-bottom:6px }
+.ev-detail h3:last-of-type { margin-top:18px; color:var(--blue) }
+@media(max-width:1150px) {
+  .ev-chart { margin-inline:-14px; height:190px }
+  .ev-chart .recharts-polar-angle-axis-tick-value { font-size:10px }
+}
+@media(max-width:800px) {
+  .ev-grid { grid-template-columns:100% }
+  .evaluation { --gap:14px }
+  .evaluation .ev-hero { gap:20px; padding:24px 18px; background-position:bottom left }
+  .ev-ring { width:104px }
+  .ev-ring strong { font-size:32px }
+  .ev-review summary { grid-template-columns:1fr auto auto; gap:8px; font-size:14px }
+  .ev-review summary span { grid-column:1/-1; width:fit-content }
+  .ev-detail { padding:14px }
+}
+@media(max-width:540px) {
+  .ev-actions { width:100%; flex-wrap:wrap }
+  .evaluation .action { flex:auto; padding:0 9px; font-size:12px }
+  .evaluation .ev-hero { flex-direction:column; text-align:center; background:linear-gradient(#eff6ffba,#eff6ffd9),url('../assets/interview-valley.webp') center bottom/cover }
+  .ev-hero h2,.ev-meta { justify-content:center }
+  .ev-review summary { grid-template-columns:1fr auto }
+  .ev-review summary span { grid-column:1 }
+  .ev-review summary b { grid-column:2; grid-row:1 }
+  .ev-review summary svg { justify-self:end }
+}
+@media(max-width:380px) { .ev-chart { height:148px } }

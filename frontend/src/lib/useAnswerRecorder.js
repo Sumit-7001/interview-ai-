@@ -33,6 +33,8 @@ function averageFrames(frames) {
 
 // Speech recognition can stop updating between words. Monitor the microphone
 // locally as well, so a slow caption never cuts off someone who is talking.
+export const SILENCE_MS = 2300;
+
 function watchSpeech(current, finish, onPause) {
   const Context = window.AudioContext || window.webkitAudioContext;
   let analyser, buffer, consecutive = 0;
@@ -63,7 +65,7 @@ function watchSpeech(current, finish, onPause) {
     if (!current.heard) return;
     const silence = now - current.heard;
     onPause(silence >= 1150);
-    if (silence >= 2300) finish();
+    if (silence >= SILENCE_MS) finish();
   }, 100);
 }
 

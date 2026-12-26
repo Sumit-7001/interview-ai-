@@ -69,12 +69,16 @@ void main() {
   vec3 light = mix(white, u_color, 0.5);
   vec3 dark = u_color;
 
-  vec3 col = white;
+  vec3 col = mix(vec3(.35,.95,1.),white,smoothstep(.64,.95,uv.y));
   col = mix(col, light, smoothstep(0.28, 0.52, shade));
   col = mix(col, dark, smoothstep(0.58, 0.88, shade));
 
   col = mix(col, vec3(.38,.96,1.), .65 * exp(-55. * pow(abs(uv.y - .49),2.)));
   col += .35 * (1. - smoothstep(.0,.009,abs(uv.y-.49)));
+  vec2 pos = gl_FragCoord.xy / u_resolution.xy - .5;
+  float rim = smoothstep(.32,.5,length(pos));
+  col = mix(col, mix(vec3(.64,.38,1.),vec3(.32,.92,1.),.5+pos.y),rim*.64);
+  col += .29*exp(-58.*dot(pos-vec2(-.16,.26),pos-vec2(-.16,.26)));
   float edge = 1. - smoothstep(.49,.5,distance(gl_FragCoord.xy / u_resolution.xy,vec2(.5)));
 
   gl_FragColor = vec4(col * edge, edge);
@@ -143,9 +147,11 @@ function shader(canvas) {
     }
 }
 
-export default function FluidOrb({ level, playback, speaking }) {
+export default function FluidOrb({ level, playback, speaking, thinking }) {
   const orb = useRef(null)
   const waves = useRef(null)
+  const processing = useRef(false)
+  useEffect(() => { processing.current = thinking }, [thinking])
   const talking = useRef(false)
   useEffect(() => { talking.current = speaking }, [speaking])
 
@@ -154,6 +160,7 @@ export default function FluidOrb({ level, playback, speaking }) {
     const ctx = waves.current.getContext('2d')
     const visual = shader(core)
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    const history = new Float32Array(42)
     let raf, last = 0, volume = 0, time = 0
 
     function draw(now) {
@@ -161,22 +168,28 @@ export default function FluidOrb({ level, playback, speaking }) {
       if (last && now - last < 32) return
       const dt = Math.min(.08, (now - last) / 1000)
       last = now
-      const voice = talking.current ? (playback.current?.() ?? (.4 + .2 * Math.sin(now / 85) + .15 * Math.sin(now / 46))) : level.current
-      volume += (voice - volume) * (voice > volume ? .52 : .19)
-      time += dt * (.48 + 3 * volume)
+      const voice = talking.current ? playback.current?.() : level.current
+      volume += ((voice || 0) - volume) * (voice > volume ? .52 : .19)
+      time += dt * ((processing.current ? 2 : talking.current ? 1 : .48) + 3 * volume)
       visual?.draw(time, volume)
-      core.parentElement.style.transform = 'scale(' + (1 + volume * .19) + ')'
+      core.parentElement.style.transform = 'scale(' + (1 + .014 * Math.sin(time * 2) + volume * .14) + ')'
       ctx.clearRect(0, 0, 960, 400)
-      ctx.strokeStyle = 'rgba(140,207,255,' + (.26 + volume * .36) + ')'
-      ctx.lineWidth = 1.8
-      for (let i = -10; i <= 10; i++) {
+      // Mirror measured amplitude history outwards from the orb.
+      history.copyWithin(1, 0, history.length - 1)
+      history[0] = voice || 0
+      ctx.lineCap = 'round'
+      ctx.lineWidth = 5
+      ctx.strokeStyle = 'rgba(103,207,255,.76)'
+      for (let i = 0; i < history.length; i++) {
+        if (history[i] <= .004) continue
+        const fade = 1 - i / history.length
+        const height = history[i] * 120 * fade
+        ctx.globalAlpha = fade
         ctx.beginPath()
-        for (let x = 0; x <= 960; x += 4) {
-          const u = x / 960
-          const envelope = Math.sin(Math.PI * u)
-          const wave = Math.sin(12 * u + .6 * Math.sin(time) + .25)
-          const y = 200 + wave * (i * (11 + volume * 7) * envelope + 16 * Math.sin(time * 2 + 8 * u))
-          ctx.lineTo(x, y)
+        for (const side of [-1, 1]) {
+          const x = 480 + side * (140 + i * 8)
+          ctx.moveTo(x, 200 - height)
+          ctx.lineTo(x, 200 + height)
         }
         ctx.stroke()
       }

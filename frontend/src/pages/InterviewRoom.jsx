@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRight, AudioLines, Camera, CameraOff, ChevronDown, Keyboard,
+  ArrowLeft, ArrowRight, Clock3, Maximize2, Minimize2, Camera, CameraOff, ChevronDown, Keyboard,
   MessageCircleQuestion, LoaderCircle, Mic, Moon, RotateCcw, Square, Sun, Wifi, WifiOff,
 } from 'lucide-react';
 import { useAlert } from '../context/AlertContext';
 import useInterviewSession, { readDraft, saveDraft } from '../lib/useInterviewSession';
-import useAnswerRecorder from '../lib/useAnswerRecorder';
+import useAnswerRecorder, { SILENCE_MS } from '../lib/useAnswerRecorder';
 import Brand from '../components/Brand';
 import CameraPanel from '../components/CameraPanel';
 import InterviewerVoice from '../components/InterviewerVoice';
@@ -42,24 +42,58 @@ function Feedback({ history }) {
   </section>;
 }
 
+function Duration({ start, end }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!start || end) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [start, end]);
+  const seconds = Math.max(0, Math.floor(((end ? Date.parse(end) : now) - Date.parse(start)) / 1000));
+  if (!Number.isFinite(seconds)) return null;
+  const units = [Math.floor(seconds / 60) % 60, seconds % 60];
+  if (seconds >= 3600) units.unshift(Math.floor(seconds / 3600));
+  return <span role="timer" className="live-duration" aria-label="Interview duration">
+    <Clock3 size={16}/>{units.map(n => String(n).padStart(2, '0')).join(':')}
+  </span>;
+}
+
 function Prompt({ text }) {
-  const ref = useRef(null);
-  const [expandable, setExpandable] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    const resize = new ResizeObserver(() => {
-      if (!expanded) setExpandable(node.scrollHeight > node.clientHeight + 2);
-    });
-    resize.observe(node);
-    return () => resize.disconnect();
-  }, [expanded]);
+  const parts = text.split(/(`[^`\n]+`|!==?|===?|\b\w+\(\))/g);
   return <div className="live-prompt">
-    <h2 id="interview-question" ref={ref} aria-live="polite" data-long={text?.length > 220} className={expanded ? 'expanded' : ''}>{text}</h2>
-    {expandable && <button aria-controls="interview-question" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? 'Show less' : 'Full question'} <ChevronDown size={15}/>
-    </button>}
+    <h2 id="interview-question" aria-live="polite" data-long={text.length > 220}>
+      {parts.map((part,i) => i % 2 ? <code key={i}>{part.replaceAll('`','')}</code> : part)}
+    </h2>
   </div>;
+}
+
+function Stage({ recorder, speaking, playback, sending, video, setVideo, complete }) {
+  const [expanded, setExpanded] = useState(false);
+  const mode = recorder.recording ? 'listening' : sending || recorder.phase === 'processing' ? 'thinking' : speaking ? 'speaking' : 'ready';
+  const label = { listening:'Listening…', speaking:'AI is speaking…', thinking:'Thinking…', ready: complete ? 'Interview complete' : 'Ready when you are' };
+  function toggle() {
+    setExpanded(false);
+    setVideo(!video);
+  }
+  const zoom = expanded ? 'Minimize camera' : 'Expand camera';
+  return <aside className="live-stage" data-mode={mode} data-camera={video}>
+    <div className="orb-space">
+      <FluidOrb level={recorder.level} playback={playback} speaking={speaking} thinking={mode === 'thinking'}/>
+    </div>
+    <h2>AI Interviewer</h2>
+    <p role="status">{label[mode]}</p>
+    <button className="camera-toggle" role="switch" aria-label="Camera" aria-checked={video}
+      title="Camera feedback runs only during voice recording" disabled={sending && !video} onClick={toggle}>
+      {video ? <CameraOff size={16}/> : <Camera size={16}/>}{video ? 'Turn off camera' : 'Turn on camera'}
+    </button>
+    {video && <div className="self-view" data-expanded={expanded} onKeyDown={e => { if (e.key === 'Escape') setExpanded(false); }}>
+      <CameraPanel recording={recorder.recording} samples={recorder.samples}/>
+      <div className="preview-tools">
+        <button title={zoom} aria-label={zoom} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>
+        <button title="Close camera" aria-label="Close camera" onClick={toggle}><CameraOff size={16}/></button>
+      </div>
+    </div>}
+  </aside>;
 }
 
 function ReviewClip({ recorder, disabled, submit }) {
@@ -92,7 +126,7 @@ function Answer({ conversation, begin, pause, typing, changeMode, recorder, subm
   const { seconds, transcript, clip, recording, phase, error, stop } = recorder;
   const time = n => String(n).padStart(2, '0');
   const waiting = phase !== 'idle';
-  const words = draft.trim() ? draft.trim().split(/\s+/).length : 0;
+  const pauseSeconds = SILENCE_MS / 1000;
   return <section className="live-answer">
     <header>
       <h2>Your answer</h2>
@@ -105,9 +139,9 @@ function Answer({ conversation, begin, pause, typing, changeMode, recorder, subm
     {typing && clip && <p className="live-hint">Submitting text will replace your recording. Select Voice to review it.</p>}
     {!typing && draft.trim() && <p className="live-hint">Submitting a recording will replace your text draft.</p>}
     {typing ? <form onSubmit={e => { e.preventDefault(); if (draft.trim()) submit({ text: draft.trim() }); }}>
-      <textarea maxLength={20000} aria-label="Your answer" placeholder="Type your answer here…" rows={4} value={draft}
+      <textarea maxLength={20000} aria-label="Your answer" placeholder="Type your answer here..." rows={4} value={draft}
         disabled={disabled} onChange={e => setDraft(e.target.value)}/>
-      <footer><span>{words} {words === 1 ? 'word' : 'words'}</span>
+      <footer><span>{draft.length.toLocaleString()} / 20,000</span>
         <button type="submit" className="action action-blue" disabled={disabled || !draft.trim()}>Submit answer <ArrowRight size={16}/></button>
       </footer>
     </form> : clip ? <ReviewClip recorder={recorder} submit={submit} disabled={disabled}/> : <div className="live-record" data-listening={recording}>
@@ -118,7 +152,7 @@ function Answer({ conversation, begin, pause, typing, changeMode, recorder, subm
           <p className="live-transcript" aria-live="polite" ref={node => { if (node) node.scrollTop = node.scrollHeight; }}>
             {transcript || (recorder.captions ? 'Listening…' : 'Live captions unavailable. Your recording will be transcribed after you speak.')}
           </p>
-          <p className="turn-status" role="status">{recorder.pausing ? 'Sending soon… Keep talking to continue.' : 'Listening · Pause for 2.3 seconds to send'}</p>
+          <p className="turn-status" role="status">{recorder.pausing ? 'Sending soon… Keep talking to continue.' : `Listening · Pause for ${pauseSeconds} seconds to send`}</p>
           <div className="turn-controls">
             <button className="action stop-recording" onClick={pause}><Square size={14} fill="currentColor"/>Stop recording</button>
             <button className="action action-blue" onClick={() => stop(true)}>Send now</button>
@@ -129,7 +163,7 @@ function Answer({ conversation, begin, pause, typing, changeMode, recorder, subm
             <p>The mic opens when the interviewer finishes.</p>
           </> : <>
             <button className="action action-blue" disabled={disabled} onClick={begin}><Mic size={18}/>Start conversation</button>
-            <p>Speak naturally. Pause for 2.3 seconds to send your answer.</p>
+            <p>Pause for {pauseSeconds} seconds to send your answer automatically.</p>
           </>}
         </>}
     </div>}
@@ -268,7 +302,6 @@ function Room({ id }) {
     </> : <><LoaderCircle className="animate-spin"/>{states.loading}</>}
   </div>;
 
-  const activity = recorder.recording ? 'Listening' : speaking ? 'Speaking' : sending ? 'Processing' : '';
   return <div className="live-shell" data-theme={dark ? 'dark' : 'light'}>
     <header className="live-top">
       <Brand onClick={event => { event.preventDefault(); leave(false, '/'); }}/>
@@ -276,7 +309,8 @@ function Room({ id }) {
         {live ? <Wifi size={15}/> : <WifiOff size={15}/>}
         {live ? 'Live AI' : phase === 'connecting' ? 'Connecting' : 'Standard mode'}
       </span>
-      <button className="live-theme" onClick={() => {
+      <Duration start={session.created_at} end={session.completed_at}/>
+      <button title={dark ? 'Switch to light mode' : 'Switch to dark mode'} className="live-theme" onClick={() => {
         localStorage.setItem('interview-theme', dark ? 'light' : 'dark');
         setDark(!dark);
       }} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}>{dark ? <Sun size={17}/> : <Moon size={17}/>}</button>
@@ -289,36 +323,22 @@ function Room({ id }) {
         <div><h1>{session.role}</h1><p>{[session.interview_type, session.experience_level + ' level', session.company_domain].filter(Boolean).join(' · ')}</p></div>
         <div className="live-progress">
           <span>{history.length}{total > 0 ? ' of ' + total : ''} answered</span>
-          {total > 0 && <progress style={{ '--steps': Math.min(total, 20) }} aria-label="Answers submitted" max={total} value={history.length}/>}
+          {total > 0 && <div className="live-steps" role="progressbar" aria-label="Answers submitted" aria-valuenow={history.length} aria-valuemin={0} aria-valuemax={total}>
+            {Array.from({ length:total }, (_,i) => <i key={i} data-done={i < history.length} data-current={i + 1 === number}/>)}
+          </div>}
         </div>
       </header>
       <div className="live-layout">
-        <aside className="live-stage" data-camera={video} data-speaking={speaking}>
-          <div className="interviewer-art">
-            {video ? <CameraPanel recording={recorder.recording} samples={recorder.samples}/> : <FluidOrb level={recorder.level} playback={playback} speaking={speaking}/>}
-            {!video && <span className="stage-state">
-              <CameraOff size={14}/>Camera off
-            </span>}
-          </div>
-          <header>
-            <h2>{video && !recorder.recording && !speaking ? <Camera size={18}/> : <AudioLines size={19}/>}
-              {activity || (video ? 'Your camera' : 'AI interviewer')}
-            </h2>
-            <button role="switch" aria-checked={video} disabled={sending && !video} aria-label="Camera" onClick={() => setVideo(!video)}>
-              {video ? <CameraOff size={16}/> : <Camera size={16}/>}{video ? 'Turn off' : 'Turn on camera'}
-            </button>
-          </header>
-          <p>Camera feedback is optional and only runs while recording.</p>
-        </aside>
+        <Stage recorder={recorder} speaking={speaking} playback={playback} sending={sending} video={video} setVideo={setVideo} complete={complete}/>
         <article className="live-interview">
           <section className="live-question">
             <header>
-              <strong><MessageCircleQuestion size={18}/>{question ? (finalQuestion ? 'Final question' : 'Question ' + number) : 'Interview'}</strong>
+              <strong><MessageCircleQuestion size={18}/>{question ? (total ? `Question ${number} of ${total}` : finalQuestion ? 'Final question' : 'Question ' + number) : 'Interview'}</strong>
               {question && session.difficulty && <span className="live-level" data-level={session.difficulty}>{session.difficulty}</span>}
               <InterviewerVoice playback={playback} ref={voice} voiceUrl={session.elevenlabs_enabled && number ? "/api/interviews/" + id + "/voice/" + number : null} question={question?.question_text} disabled={busy || capturing || !!recorder.clip} quiet={typing}
                 conversation={conversation} speaking={speaking} onSpeaking={setSpeaking} onFinished={afterQuestion} onInterrupt={disarm}/>
             </header>
-            {question && (showTopic || round) && <p className="live-topic">{[round, showTopic && topic].filter(Boolean).join(' · ')}</p>}
+            {question && <p className="live-topic">{[round, showTopic && topic].filter(Boolean).join(' · ') || session.interview_type}</p>}
             <Prompt key={number ?? phase} text={question?.question_text || (complete ? 'You’ve answered every question.' : states[phase] || 'Check your saved progress.')}/>
             {complete && <button className="action action-blue" onClick={() => leave(true)}>Finish &amp; view report <ArrowRight size={16}/></button>}
           </section>
