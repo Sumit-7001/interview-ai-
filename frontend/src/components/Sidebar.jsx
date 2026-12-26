@@ -27,8 +27,8 @@ export default function Sidebar() {
   const handleLogout = async () => {
     close();
     const ok = await confirm({
-      title: 'Sign out?',
-      message: 'Are you sure you want to log out of your session?',
+      icon: 'exit', title: 'Sign out?',
+      message: 'You can sign back in to continue your saved interviews.',
       confirmText: 'Sign out',
       cancelText: 'Cancel',
       type: 'warning'

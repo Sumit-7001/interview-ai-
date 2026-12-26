@@ -108,7 +108,7 @@ export default function useInterviewSession(id) {
           if (previous === 'finishing') return transition('ready', finishError);
           return completeHttp();
         }
-        if (allowLive && window.WebSocket && localStorage.getItem('token')) {
+        if (allowLive && import.meta.env.VITE_HTTP_ONLY !== 'true' && window.WebSocket && localStorage.getItem('token')) {
           transition('connecting');
           connect();
         } else {

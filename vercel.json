@@ -1,0 +1,23 @@
+{
+  "framework": null,
+  "outputDirectory": "frontend/dist",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 120,
+      "includeFiles": "backend/{app,api}/**",
+      "excludeFiles": "backend/app/models/*.onnx"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/((?!api/|assets/|pdfs/).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "installCommand": "npm ci --prefix frontend",
+  "buildCommand": "VITE_HTTP_ONLY=true npm run build --prefix frontend"
+}

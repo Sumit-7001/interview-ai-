@@ -1,0 +1,6 @@
+{
+  "framework": "vite",
+  "rewrites": [
+    { "source": "/((?!api/|ws/|assets/|pdfs/).*)", "destination": "/index.html" }
+  ]
+}

@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # Ensure media directory exists deterministically
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-AUDIO_UPLOAD_DIR = os.path.join(BASE_DIR, "uploads", "audio")
+AUDIO_UPLOAD_DIR = os.path.join("/tmp" if os.getenv("VERCEL") else BASE_DIR, "uploads", "audio")
 try:
     os.makedirs(AUDIO_UPLOAD_DIR, exist_ok=True)
 except OSError as e:
@@ -209,12 +209,12 @@ async def submit_answer(id, current_user, question_id, transcript, audio_bytes, 
             raise HTTPException(status_code=422, detail="No answer detected. Add a transcript, record again or type your answer.")
         if len(answer_text) > 20000:
             raise HTTPException(status_code=422, detail="Limit the answer to 20,000 characters.")
-        response = await _save_answer(db, interview, target_q, answer_text, str(audio_path) if audio_path else None,
+        response = await _save_answer(db, interview, target_q, answer_text, str(audio_path) if audio_path and not os.getenv("VERCEL") else None,
                                       voice_metrics, emotion_summary, eye_contact_score)
         saved = True
         return response
     finally:
-        if audio_path and not saved:
+        if audio_path and (not saved or os.getenv("VERCEL")):
             try:
                 audio_path.unlink(missing_ok=True)
             except OSError:

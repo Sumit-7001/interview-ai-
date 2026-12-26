@@ -1,7 +1,10 @@
 import axios from 'axios';
 
 const API = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000',
+  baseURL: import.meta.env.VITE_API_URL || (
+    ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+      ? 'http://localhost:8000' : window.location.origin
+  ),
   timeout: 120000, // 2 minutes, especially for Whisper and LLM grading calls which can take a bit longer
 });
 

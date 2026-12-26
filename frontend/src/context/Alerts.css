@@ -1,0 +1,115 @@
+.notice-stack, .notice-dialog {
+  --surface: #fff;
+  --title: #121f37;
+  --copy: #53647e;
+  --edge: #dfe6f1;
+  --soft: #f3f6fc;
+  --accent: var(--color-primary);
+  color: var(--title);
+  overflow-wrap: anywhere;
+}
+body:has(.live-shell[data-theme="dark"]) :is(.notice-stack, .notice-dialog) {
+  color-scheme: dark;
+  --surface: #181f30;
+  --title: #f0f5ff;
+  --copy: #b7c4dd;
+  --edge: #34415b;
+  --soft: #232d43;
+  --accent: #93b0ff;
+  --red: #ff91a2;
+  --green: #6fe2b4;
+  --orange: #ffc572;
+}
+:is(.notice-toast,.notice-dialog):is([data-kind="danger"],[data-kind="error"]) { --accent: var(--red,#c62943); }
+.notice-toast[data-kind="success"] { --accent: var(--green,#087754); }
+:is(.notice-toast,.notice-dialog)[data-kind="warning"] { --accent: var(--orange,#a15a05); }
+.notice-symbol, .notice-x {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.notice-symbol {
+  width: 40px;
+  height: 40px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+}
+.notice-x { width: 32px; height: 32px; color: var(--copy); }
+.notice-x:hover { color: var(--title); background: var(--soft); }
+.notice-stack {
+  position: fixed;
+  z-index: 1000;
+  top: max(16px, env(safe-area-inset-top));
+  right: clamp(12px, 2vw, 26px);
+  width: min(378px, calc(100% - 24px));
+  display: grid;
+  gap: 10px;
+  pointer-events: none;
+}
+.notice-toast, .notice-dialog {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: 0 12px 40px #0b20401a, 0 3px 8px #0b204009;
+}
+.notice-toast {
+  pointer-events: auto;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 16px 10px 17px 16px;
+  border-radius: 18px;
+  overflow: hidden;
+  font-size: 14px;
+}
+.notice-toast strong { font-weight: 650; letter-spacing: -.015em; }
+.notice-toast p, .notice-dialog p { color: var(--copy); line-height: 1.55; }
+.notice-toast p { font-size: 13px; margin-top: 3px; }
+.notice-time {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: notice-countdown linear forwards;
+}
+.notice-toast:is(:hover,:focus-within) .notice-time { animation-play-state: paused; }
+body:has(.notice-dialog[open]) { overflow: hidden; }
+.notice-dialog {
+  padding: 0;
+  margin: auto;
+  width: min(426px, calc(100% - 32px));
+  max-height: 90dvh;
+  border-radius: 24px;
+  box-shadow: 0 28px 90px #030c2340;
+}
+.notice-dialog::backdrop { background: #08142d80; backdrop-filter: blur(6px); }
+.notice-body { padding: clamp(20px,5vw,28px); }
+.notice-body header, .notice-body footer { display: flex; justify-content: space-between; gap: 10px; }
+.notice-body .notice-symbol { width: 48px; height: 48px; border-radius: 16px; }
+.notice-body h2 { font-size: 23px; font-weight: 670; letter-spacing: -.04em; line-height: 1.25; margin: 20px 0 9px; }
+.notice-body p { font-size: 14px; }
+.notice-body footer { margin-top: 26px; }
+.notice-body footer button {
+  flex: 1 1 0;
+  min-height: 46px;
+  padding: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  border-radius: 13px;
+  border: 1px solid var(--edge);
+}
+.notice-body footer button:hover { background: var(--soft); }
+.notice-body footer .notice-confirm { background: var(--color-primary); color: white; border: 0; }
+.notice-body footer .notice-confirm:hover { background: var(--color-primary-dark); }
+.notice-dialog[data-kind="danger"] .notice-confirm { background: #c62943; }
+.notice-dialog[data-kind="danger"] .notice-confirm:hover { background: #ac1932; }
+@keyframes notice-countdown { to { transform: scaleX(0); } }
+@keyframes notice-arrive { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .notice-toast, .notice-dialog[open] { animation: notice-arrive .18s ease-out; }
+}
+@media (prefers-reduced-motion: reduce) { .notice-time { opacity: 0; } }
+@media (max-width: 400px) { .notice-body footer { flex-direction: column-reverse; } }

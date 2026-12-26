@@ -188,6 +188,7 @@ function Room({ id }) {
   async function leave(final, destination = '/dashboard') {
     if (sending) return;
     if ((unsent || final) && !await confirm({
+      icon: final ? 'finish' : 'exit',
       title: final ? 'Finish interview?' : 'Leave interview?',
       message: (final ? 'Create your report from ' + history.length + ' submitted answer' + (history.length === 1 ? '?' : 's?')
         : 'Your submitted answers are saved. You can continue from your dashboard.') + (unsent ? ' Your unsent answer will be lost.' : ''),

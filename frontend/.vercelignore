@@ -1,0 +1,4 @@
+.env*
+public/mock_webcam_feed.jpg
+dist
+node_modules
