@@ -29,8 +29,14 @@ def question_message(number, text, context, question_type):
     return {
         "type": "question", "question": text, "question_number": number,
         "tts_text": text, "question_type": question_type,
+        "question_kind": context.get("question_kind") or ("main_question" if number == 1 else "follow_up"),
+        "question_style": context.get("question_style"),
+        "competency": context.get("competency") or context.get("current_competency"),
+        "followup_count": context.get("followup_count", 0),
+        "max_followups_for_topic": context.get("max_followups_for_topic", 2),
+        "switch_topic": context.get("switch_topic", False),
         "current_topic": context.get("current_topic"), "difficulty": context.get("difficulty"),
-        "stage": "project_overview" if number == 1 else "dynamic",
+        "stage": "main_question" if number == 1 else (context.get("question_kind") or "dynamic"),
         "is_last": number == context.get("max_questions", settings.MAX_INTERVIEW_QUESTIONS),
         "topics_detected": context.get("strengths", []),
         "missing_concepts": context.get("improvements", []),
@@ -70,9 +76,16 @@ async def interview_websocket(websocket: WebSocket, session_id: str, token: Opti
                         await finish()
                         break
                     current_id = current["id"]
+                    start_context = {
+                        **session,
+                        "current_topic": current.get("topic") or session.get("current_topic"),
+                        "competency": current.get("competency") or session.get("current_competency"),
+                        "question_kind": current.get("question_kind") or ("main_question" if current_id == 1 else "follow_up"),
+                        "question_style": current.get("question_style"),
+                    }
                     await websocket.send_json(question_message(
-                        current_id, current["question_text"], session,
-                        session.get("opening_type") or "opening" if current_id == 1 else "counter_question",
+                        current_id, current["question_text"], start_context,
+                        session.get("opening_type") or "opening" if current_id == 1 else (current.get("question_kind") or "follow_up"),
                     ))
                 elif kind == "answer" and current_id is not None:
                     if msg.get("question_id", current_id) != current_id:

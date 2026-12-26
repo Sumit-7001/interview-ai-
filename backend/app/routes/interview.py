@@ -75,6 +75,15 @@ async def create_interview(
         first_q_text = payload.focus_question or f"Can you describe your analytical toolkit and foundational skills for {payload.role}?"
         current_topic = "Technical Assessment"
         
+    from app.ai.competency_tracker import identify_competency
+
+    opening_kind = opening_res.get("question_kind", "main_question") if opening_res else "main_question"
+    opening_style = opening_res.get("question_style", "conceptual") if opening_res else "conceptual"
+    opening_budget = opening_res.get("max_followups_for_topic", 2) if opening_res else 2
+    opening_competency = (
+        opening_res.get("competency") if opening_res else None
+    ) or identify_competency(first_q_text, interview_type=payload.interview_type, topic_hint=current_topic)
+
     db_questions = [{
         "id": 1,
         "question_text": first_q_text,
@@ -83,7 +92,11 @@ async def create_interview(
         "emotion_summary": None,
         "eye_contact_score": None,
         "voice_metrics": None,
-        "evaluation": None
+        "evaluation": None,
+        "topic": current_topic,
+        "competency": opening_competency,
+        "question_kind": opening_kind,
+        "question_style": opening_style,
     }]
         
     interview_doc = {
@@ -93,8 +106,14 @@ async def create_interview(
         "interview_type": payload.interview_type,
         "company_domain": company_domain,
         "current_topic": current_topic,
+        "current_competency": opening_competency,
         "turns_on_topic": 1,
+        "followup_count": 0,
+        "max_followups_for_topic": opening_budget,
         "topics_discussed": [current_topic],
+        "covered_main_topics": [current_topic],
+        "competencies_covered": [opening_competency],
+        "used_question_styles": [opening_style],
         "difficulty": {"Entry": "easy", "Senior": "hard"}.get(payload.experience_level, "medium"),
         "status": "active",
         "max_questions": settings.MAX_INTERVIEW_QUESTIONS,
@@ -230,9 +249,15 @@ async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_m
     if interview.get("interview_type") == "Resume-Based":
         resume_context = await get_or_create_resume_context(str(interview["user_id"]), db)
     current_topic = interview.get("current_topic") or interview.get("role", "Technical")
+    current_competency = interview.get("current_competency")
     turns_on_topic = interview.get("turns_on_topic", 1)
+    followup_count = interview.get("followup_count")
+    max_followups_for_topic = interview.get("max_followups_for_topic")
     current_diff = interview.get("difficulty", "medium")
     topics_discussed = interview.get("topics_discussed") or []
+    covered_main_topics = interview.get("covered_main_topics")
+    competencies_covered = interview.get("competencies_covered")
+    used_question_styles = interview.get("used_question_styles") or []
 
     # Build history from previously answered questions
     history = []
@@ -241,6 +266,10 @@ async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_m
             history.append({
                 "question": q.get("question_text", ""),
                 "answer": q.get("answer_text", ""),
+                "topic": q.get("topic"),
+                "competency": q.get("competency"),
+                "question_kind": q.get("question_kind"),
+                "question_style": q.get("question_style"),
                 "score": q.get("evaluation", {}).get("score", 75) if isinstance(q.get("evaluation"), dict) else 75,
                 "detected_topics": q.get("evaluation", {}).get("strengths", []) if isinstance(q.get("evaluation"), dict) else [],
                 "missing_concepts": q.get("evaluation", {}).get("improvements", []) if isinstance(q.get("evaluation"), dict) else [],
@@ -259,9 +288,18 @@ async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_m
         current_difficulty=current_diff,
         question_number=question_id,
         company_domain=interview.get("company_domain"),
+        followup_count=followup_count,
+        max_followups_for_topic=max_followups_for_topic,
+        covered_main_topics=covered_main_topics,
+        used_question_styles=used_question_styles,
+        competencies_covered=competencies_covered,
+        current_competency=current_competency,
     )
     evaluation = result["evaluation"]
     updated_topics = result.get("topics_discussed", topics_discussed)
+    updated_covered_main = result.get("covered_main_topics", covered_main_topics or [current_topic])
+    updated_competencies = result.get("competencies_covered", competencies_covered or [])
+    updated_used_styles = result.get("used_question_styles", used_question_styles)
     
     # Compare and save the whole turn once. A retry or a stale tab cannot
     # overwrite an answer or append a second follow-up to the same question.
@@ -271,21 +309,33 @@ async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_m
     )
     limit = interview.get("max_questions", settings.MAX_INTERVIEW_QUESTIONS)
     if target_q is questions[-1] and (not limit or len(questions) < limit):
-        questions.append({"id": question_id + 1, "question_text": result["next_question"], "answer_text": None})
+        questions.append({
+            "id": question_id + 1,
+            "question_text": result["next_question"],
+            "answer_text": None,
+            "topic": result["current_topic"],
+            "competency": result["competency"],
+            "question_kind": result["question_kind"],
+            "question_style": result["question_style"],
+        })
     next_q = next((q for q in questions if q.get("answer_text") is None), None)
     saved = await db["interviews"].update_one(
         {"_id": interview["_id"], "user_id": interview["user_id"], "status": "active",
          "questions": {"$elemMatch": {"id": question_id, "answer_text": None}}},
         {"$set": {
             "questions": questions, "topics_discussed": updated_topics, "max_questions": limit,
+            "covered_main_topics": updated_covered_main, "used_question_styles": updated_used_styles,
+            "competencies_covered": updated_competencies, "current_competency": result["competency"],
             "current_topic": result["current_topic"], "turns_on_topic": result["turns_on_topic"],
+            "followup_count": result["followup_count"],
+            "max_followups_for_topic": result["max_followups_for_topic"],
             "difficulty": result["difficulty"],
         }}
     )
     if not saved.matched_count:
         raise HTTPException(status_code=409, detail="This question has already been answered.")
 
-    # Return full evaluation data including transcript & counter question
+    # Return full evaluation data including transcript & semi-adaptive metadata
     return {
         "question_id": question_id,
         "max_questions": limit,
@@ -301,9 +351,17 @@ async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_m
         "next_question": next_q["question_text"] if next_q else None,
         "next_question_id": next_q["id"] if next_q else None,
         "current_topic": result["current_topic"],
+        "competency": result["competency"],
         "difficulty": result["difficulty"],
         "candidate_behavior": result["candidate_behavior"],
         "question_type": result["question_type"],
+        "question_kind": result["question_kind"],
+        "question_style": result["question_style"],
+        "followup_count": result["followup_count"],
+        "max_followups_for_topic": result["max_followups_for_topic"],
+        "switch_topic": result["switch_topic"],
+        "covered_main_topics": updated_covered_main,
+        "competencies_covered": updated_competencies,
     }
 
 @router.post("/api/interviews/{id}/complete", response_model=InterviewOut)

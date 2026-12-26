@@ -17,8 +17,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     # Wildcard origins are incompatible with credentialed browser requests.
-    # Use the configured Vite/deployment origins so preflight succeeds.
+    # Use configured deployment origins plus local dev origin regex so preflight succeeds.
     allow_origins=settings.cors_origins,
+    allow_origin_regex=settings.FRONTEND_ORIGIN_REGEX or None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

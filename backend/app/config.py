@@ -25,6 +25,8 @@ class Settings(BaseSettings):
 
     # Comma-separated browser origins permitted to call this API.
     FRONTEND_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Regex allowing local dev servers on any port (e.g. Vite fallback 5174, preview 4173).
+    FRONTEND_ORIGIN_REGEX: Optional[str] = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 
     # ── LLM Provider ──────────────────────────────────────────────────────────
     # Options: "groq" (default when key set) | "huggingface" | "ollama"

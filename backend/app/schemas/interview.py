@@ -18,6 +18,10 @@ class QuestionOut(BaseModel):
     eye_contact_score: Optional[float] = None
     voice_metrics: Optional[Dict[str, Any]] = None
     evaluation: Optional[Dict[str, Any]] = None
+    topic: Optional[str] = None
+    competency: Optional[str] = None
+    question_kind: Optional[str] = None
+    question_style: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -35,6 +39,11 @@ class InterviewOut(BaseModel):
     elevenlabs_enabled: bool = Field(default_factory=lambda: bool(settings.ELEVENLABS_API_KEY.strip()))
     max_questions: int = Field(default_factory=lambda: settings.MAX_INTERVIEW_QUESTIONS)
     current_topic: Optional[str] = None
+    current_competency: Optional[str] = None
+    followup_count: Optional[int] = 0
+    max_followups_for_topic: Optional[int] = 2
+    covered_main_topics: Optional[List[str]] = None
+    competencies_covered: Optional[List[str]] = None
     difficulty: Optional[str] = None
     overall_score: Optional[float] = None
     scores_breakdown: Optional[Dict[str, float]] = None
