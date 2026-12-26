@@ -243,8 +243,8 @@ def calculate_ats_score(
 
     return {
         "score": final_score,
-        "matched_keywords": matched[:30],  # Limit for UI display
-        "missing_keywords": missing[:15],
+        "matched_keywords": matched,
+        "missing_keywords": missing,
         "section_scores": {
             "keyword_match": round(keyword_score),
             "section_completeness": round(section_score),

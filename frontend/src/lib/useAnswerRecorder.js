@@ -54,7 +54,9 @@ function watchSpeech(current, finish, onPause) {
       analyser.getFloatTimeDomainData(buffer);
       let power = 0;
       for (const value of buffer) power += value * value;
-      const loud = Math.sqrt(power / buffer.length) > .018;
+      const rms = Math.sqrt(power / buffer.length);
+      current.level.current = Math.min(1, Math.max(0, rms - .012) * 9);
+      const loud = rms > .018;
       consecutive = loud ? consecutive + 1 : 0;
       if (consecutive >= 4 || (loud && current.heard)) current.heard = now;
     }
@@ -66,6 +68,7 @@ function watchSpeech(current, finish, onPause) {
 }
 
 function unwatch(current) {
+  current.level.current = 0;
   clearInterval(current.monitor);
   current.context?.close?.().catch(() => {});
   current.context = null;
@@ -89,6 +92,7 @@ function release(current) {
 
 export default function useAnswerRecorder(onDenied) {
   const samples = useRef([]);
+  const level = useRef(0);
   const active = useRef(null);
   const [phase, setPhase] = useState('idle');
   const [pausing, setPausing] = useState(false);
@@ -123,7 +127,7 @@ export default function useAnswerRecorder(onDenied) {
     if (active.current) return;
     cancel();
     stopSpeech();
-    const current = { onAnswer, text: "" };
+    const current = { onAnswer, level, text: "" };
     active.current = current;
     setPhase('requesting');
     try {
@@ -235,5 +239,5 @@ export default function useAnswerRecorder(onDenied) {
       }
     }
   }
-  return { samples, phase, pausing, captions, seconds, transcript, setTranscript, clip, error, recording, start, stop, cancel };
+  return { samples, level, phase, pausing, captions, seconds, transcript, setTranscript, clip, error, recording, start, stop, cancel };
 }

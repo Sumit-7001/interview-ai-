@@ -70,14 +70,17 @@
   width: 100%; height: auto; aspect-ratio: 1.39; max-height: 48vh; min-height: 272px;
   background: radial-gradient(ellipse at 50% 50%,#344982 0%,#202f61 40%,#131e40 80%,#111b35);
 }
-.live-stage .voice { inset: 0; }
-.live-stage .voice svg { height: 47%; filter: brightness(1.65); }
-.live-stage .voice img {
-  width: min(31%,17vh);
-  box-shadow: 0 0 0 12px #91acff1a, 0 0 0 13px #b6daff2b, 0 0 0 28px #7196ff17,
-    0 0 0 29px #bbe2ff24, 0 0 0 51px #598dff10, 0 0 75px #6092ff9c;
+.fluid-voice { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none }
+.fluid-voice > canvas { position:absolute; width:100%; height:70% }
+.fluid-core {
+  position:relative; width:min(28%,17vh); aspect-ratio:1; border-radius:50%;
+  background:linear-gradient(155deg,#fff,#82efff 35%,#156aff 65%,#886eff);
+  box-shadow:0 0 50px #64aaff88;
 }
-.live-stage[data-speaking=true] .voice img { animation-duration: 1.4s; }
+.fluid-core canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:50% }
+.fluid-core::before,.fluid-core::after { content:""; position:absolute; border-radius:50% }
+.fluid-core::before { inset:-11%; background:#a3d4ff33; box-shadow:0 0 0 1.6vmin #91acff24,0 0 0 3.4vmin #7196ff12 }
+.fluid-core::after { inset:0; box-shadow:inset 0 0 3px white,inset 0 -5px 14px #cbdcff99 }
 .frame-status, .live-stage .interviewer-art > span {
   position: absolute; bottom: 15px; left: 16px; margin: 0; background: #0c1430aa; backdrop-filter: blur(12px);
   border: 1px solid #fff2; color: #fff; border-radius: 18px; padding: 6px 11px; font-size: 12px; font-weight: 520;
@@ -179,7 +182,7 @@
   .live-layout { grid-template-columns: minmax(0,1fr); }
   .live-stage { display: grid; grid-template-columns: 84px minmax(0,1fr); align-items: center; }
   .live-stage .interviewer-art { grid-row: 1/3; aspect-ratio: auto; height: 100%; min-height: 75px; }
-  .live-stage .voice img { width: 42%; box-shadow: 0 0 0 6px #7196ff17,0 0 0 7px #bbe2ff24; }
+  .fluid-core { width: 46% }
   .live-stage .interviewer-art > span { display: none; }
   .live-stage header { margin: 10px 14px 5px; }
   .live-stage > p { margin: 0 14px 10px; font-size: 12px; }
@@ -256,3 +259,78 @@
 .live-record .turn-status { color: var(--blue); font-weight: 550; }
 .turn-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
 .live-record .turn-controls .action { min-height: 40px; padding-inline: 14px; }
+
+/* Match the landing page landscape while keeping the question surface opaque. */
+.live-shell[data-theme] {
+  background:linear-gradient(#f7fcff 0%,#edf8ffcc 44%,#e5f2ff40),url('../assets/meadow.webp') center bottom/cover fixed;
+  --room-shadow:0 14px 38px #234e8d12,0 2px 5px #17345e08;
+}
+.live-shell[data-theme=dark] {
+  background:radial-gradient(ellipse at 20% 24%,#2c478540,transparent 55%),linear-gradient(#0a1020 8%,#0b1429ed 62%,#0a1020df),url('../assets/meadow.webp') center bottom/cover fixed;
+  --room-shadow:0 16px 42px #03081438;
+  --card:#151f34;
+  --line:#2c3953;
+}
+.live-shell .live-top {
+  background:color-mix(in srgb,var(--card) 66%,transparent);
+  backdrop-filter:blur(18px);
+}
+.live-progress progress {
+  height:8px;
+  mask:repeating-linear-gradient(90deg,#000 0 calc(100% / var(--steps) - 3px),transparent 0 calc(100% / var(--steps)));
+}
+.live-progress progress::-webkit-progress-value { background:linear-gradient(90deg,#386cff,#75acff) }
+.live-layout > * { box-shadow:var(--room-shadow) }
+.live-stage[data-camera=false] .interviewer-art {
+  background:radial-gradient(ellipse at 50% 45%,#4778e0a8,transparent 66%),
+    linear-gradient(175deg,#081534 0%,#172565e6 44%,#494cacb3 76%,#0b183dc9),url('../assets/meadow.webp') center bottom/cover;
+}
+.fluid-voice::before {
+  content:""; position:absolute; inset:0; opacity:.65;
+  background-image:radial-gradient(1.5px 1.5px at 21% 24%,white,transparent),radial-gradient(1px 1px at 74% 65%,#e0eeff,transparent),radial-gradient(2px 2px at 62% 15%,#b7deff,transparent);
+  background-size:133px 141px,73px 89px,247px 217px;
+  mask-image:linear-gradient(#000,transparent 85%);
+}
+.live-stage .interviewer-art > .stage-state { top:18px; bottom:auto; left:18px; background:#0a174677; gap:7px }
+.live-question header strong { display:inline-flex; align-items:center; gap:7px }
+.live-question .live-voice > button { background:var(--tint); border-color:transparent }
+.live-question .live-voice > button[aria-pressed=true] { background:var(--active) }
+.live-interview { overflow:hidden }
+.live-answer {
+  margin:0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  padding:20px var(--pad) var(--pad);
+  background:color-mix(in srgb,var(--tint) 55%,var(--card));
+}
+.live-record {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--blue) 18%,transparent);
+  background:radial-gradient(ellipse at 50% 0%,var(--active),transparent 85%),var(--card);
+  border-radius:18px;
+}
+.live-record::before {
+  content:""; position:absolute; inset:0; z-index:-1;
+  background:radial-gradient(var(--blue) .8px, transparent 1px) 0 0/11px 11px;
+  mask-image:linear-gradient(90deg,#000,transparent 24%,transparent 76%,#000);
+  opacity:.22;
+}
+.live-record p { max-width:42ch; text-wrap:balance }
+.live-record[data-listening=true] { border-color:var(--success); background:linear-gradient(160deg,var(--mint),var(--card) 70%) }
+.live-record .live-transcript { max-width:100%; font-size:16px; color:var(--ink); text-align:left }
+.live-modes { background:var(--track); border-radius:20px }
+.live-modes button[aria-pressed=true] { border-radius:20px }
+@media(min-width:811px) {
+  .live-layout { gap:24px }
+  .live-stage { display:flex; flex-direction:column; align-self:stretch }
+  .live-stage .interviewer-art { flex:1; aspect-ratio:auto; max-height:none; min-height:265px }
+  .live-stage > p { font-size:12px }
+  .live-interview { display:flex; flex-direction:column; min-height:clamp(420px,56vh,540px) }
+  .live-question { flex:1; padding-bottom:26px }
+  .live-prompt h2 { margin-top:18px; font-size:clamp(21px,1.75vw,26px); line-height:1.37; text-wrap:pretty }
+  .live-main h1 { font-size:clamp(25px,2.3vw,34px) }
+  .live-progress progress { width:clamp(175px,20vw,268px) }
+}
+@media(max-width:810px) {
+  .live-answer { padding-top:14px }
+}

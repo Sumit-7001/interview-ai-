@@ -52,8 +52,9 @@ async def create_interview(
     ):
         raise HTTPException(status_code=422, detail="Upload a resume to start a resume-based interview.")
 
-    # Load structured resume context for candidate
-    resume_context = await get_or_create_resume_context(current_user["id"], db)
+    resume_context = {}
+    if payload.interview_type == "Resume-Based":
+        resume_context = await get_or_create_resume_context(current_user["id"], db)
     company_domain = payload.company_domain
     
     # Generate dynamic opening question from candidate's resume or domain
@@ -225,8 +226,10 @@ async def submit_answer(id, current_user, question_id, transcript, audio_bytes, 
 async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_metrics, emotion_summary, eye_contact_score):
     questions = interview["questions"]
     question_id = target_q["id"]
-    resume_context = await get_or_create_resume_context(str(interview["user_id"]), db)
-    current_topic = interview.get("current_topic", "Project Overview")
+    resume_context = {}
+    if interview.get("interview_type") == "Resume-Based":
+        resume_context = await get_or_create_resume_context(str(interview["user_id"]), db)
+    current_topic = interview.get("current_topic") or interview.get("role", "Technical")
     turns_on_topic = interview.get("turns_on_topic", 1)
     current_diff = interview.get("difficulty", "medium")
     topics_discussed = interview.get("topics_discussed") or []

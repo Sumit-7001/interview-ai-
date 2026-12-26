@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, ArrowRight, AudioLines, Camera, CameraOff, ChevronDown, Keyboard,
-  LoaderCircle, Mic, Moon, RotateCcw, Square, Sun, Wifi, WifiOff,
+  MessageCircleQuestion, LoaderCircle, Mic, Moon, RotateCcw, Square, Sun, Wifi, WifiOff,
 } from 'lucide-react';
 import { useAlert } from '../context/AlertContext';
 import useInterviewSession, { readDraft, saveDraft } from '../lib/useInterviewSession';
@@ -10,7 +10,7 @@ import useAnswerRecorder from '../lib/useAnswerRecorder';
 import Brand from '../components/Brand';
 import CameraPanel from '../components/CameraPanel';
 import InterviewerVoice from '../components/InterviewerVoice';
-import { Voice } from '../components/InterviewPreview';
+import FluidOrb from '../components/FluidOrb';
 import '../components/InterviewSetup.css';
 import './InterviewRoom.css';
 
@@ -110,7 +110,7 @@ function Answer({ conversation, begin, pause, typing, changeMode, recorder, subm
       <footer><span>{words} {words === 1 ? 'word' : 'words'}</span>
         <button type="submit" className="action action-blue" disabled={disabled || !draft.trim()}>Submit answer <ArrowRight size={16}/></button>
       </footer>
-    </form> : clip ? <ReviewClip recorder={recorder} submit={submit} disabled={disabled}/> : <div className="live-record">
+    </form> : clip ? <ReviewClip recorder={recorder} submit={submit} disabled={disabled}/> : <div className="live-record" data-listening={recording}>
       {phase === 'requesting' ? <><p>Allow microphone access to record.</p><button onClick={pause}>Cancel</button></>
         : phase === 'processing' ? <p role="status">Preparing recording…</p>
         : recording ? <>
@@ -129,7 +129,7 @@ function Answer({ conversation, begin, pause, typing, changeMode, recorder, subm
             <p>The mic opens when the interviewer finishes.</p>
           </> : <>
             <button className="action action-blue" disabled={disabled} onClick={begin}><Mic size={18}/>Start conversation</button>
-            <p>Speak after each question. Answers send automatically after a short pause.</p>
+            <p>Speak naturally. Pause for 2.3 seconds to send your answer.</p>
           </>}
         </>}
     </div>}
@@ -150,6 +150,7 @@ function Room({ id }) {
     const saved = localStorage.getItem('interview-theme');
     return saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
+  const playback = useRef(null);
   const [speaking, setSpeaking] = useState(false);
   const [draft, updateDraft] = useState('');
   const [video, setVideo] = useState(false);
@@ -267,6 +268,7 @@ function Room({ id }) {
     </> : <><LoaderCircle className="animate-spin"/>{states.loading}</>}
   </div>;
 
+  const activity = recorder.recording ? 'Listening' : speaking ? 'Speaking' : sending ? 'Processing' : '';
   return <div className="live-shell" data-theme={dark ? 'dark' : 'light'}>
     <header className="live-top">
       <Brand onClick={event => { event.preventDefault(); leave(false, '/'); }}/>
@@ -287,31 +289,33 @@ function Room({ id }) {
         <div><h1>{session.role}</h1><p>{[session.interview_type, session.experience_level + ' level', session.company_domain].filter(Boolean).join(' · ')}</p></div>
         <div className="live-progress">
           <span>{history.length}{total > 0 ? ' of ' + total : ''} answered</span>
-          {total > 0 && <progress aria-label="Answers submitted" max={total} value={history.length}/>}
+          {total > 0 && <progress style={{ '--steps': Math.min(total, 20) }} aria-label="Answers submitted" max={total} value={history.length}/>}
         </div>
       </header>
       <div className="live-layout">
         <aside className="live-stage" data-camera={video} data-speaking={speaking}>
           <div className="interviewer-art">
-            {video ? <CameraPanel recording={recorder.recording} samples={recorder.samples}/> : <Voice/>}
-            {!video && <span><CameraOff size={14}/>Camera off</span>}
+            {video ? <CameraPanel recording={recorder.recording} samples={recorder.samples}/> : <FluidOrb level={recorder.level} playback={playback} speaking={speaking}/>}
+            {!video && <span className="stage-state">
+              <CameraOff size={14}/>Camera off
+            </span>}
           </div>
           <header>
             <h2>{video && !recorder.recording && !speaking ? <Camera size={18}/> : <AudioLines size={19}/>}
-              {recorder.recording ? 'Listening…' : speaking ? 'Speaking…' : video ? 'Your camera' : 'AI interviewer'}
+              {activity || (video ? 'Your camera' : 'AI interviewer')}
             </h2>
             <button role="switch" aria-checked={video} disabled={sending && !video} aria-label="Camera" onClick={() => setVideo(!video)}>
               {video ? <CameraOff size={16}/> : <Camera size={16}/>}{video ? 'Turn off' : 'Turn on camera'}
             </button>
           </header>
-          <p>Camera feedback is optional. Frames are analyzed only during voice recording.</p>
+          <p>Camera feedback is optional and only runs while recording.</p>
         </aside>
         <article className="live-interview">
           <section className="live-question">
             <header>
-              <strong>{question ? (finalQuestion ? 'Final question' : 'Question ' + number) : 'Interview'}</strong>
+              <strong><MessageCircleQuestion size={18}/>{question ? (finalQuestion ? 'Final question' : 'Question ' + number) : 'Interview'}</strong>
               {question && session.difficulty && <span className="live-level" data-level={session.difficulty}>{session.difficulty}</span>}
-              <InterviewerVoice ref={voice} voiceUrl={session.elevenlabs_enabled && number ? "/api/interviews/" + id + "/voice/" + number : null} question={question?.question_text} disabled={busy || capturing || !!recorder.clip} quiet={typing}
+              <InterviewerVoice playback={playback} ref={voice} voiceUrl={session.elevenlabs_enabled && number ? "/api/interviews/" + id + "/voice/" + number : null} question={question?.question_text} disabled={busy || capturing || !!recorder.clip} quiet={typing}
                 conversation={conversation} speaking={speaking} onSpeaking={setSpeaking} onFinished={afterQuestion} onInterrupt={disarm}/>
             </header>
             {question && (showTopic || round) && <p className="live-topic">{[round, showTopic && topic].filter(Boolean).join(' · ')}</p>}

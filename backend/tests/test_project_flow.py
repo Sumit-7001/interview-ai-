@@ -5,19 +5,37 @@ from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile, BadZipFile
 
 from bson import ObjectId
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 
 from app.ai.ats_scorer import calculate_ats_score
 from app.ai.interview_engine import process_candidate_answer_and_next_question
 from app.ai.interview_scorer import calculate_final_score
 from app.ai.resume_parser import parse_resume_to_structured_context, get_or_create_resume_context
 from app.routes.interview import get_next_question
-from app.routes.resume import extract_resume_text, parse_experience_and_education
+from app.routes.resume import extract_resume_text, parse_experience_and_education, upload_resume
 from app.services.auth_service import create_access_token, get_current_user
 from app.services.pdf_service import generate_pdf_report
 
 
 class ProjectTests(IsolatedAsyncioTestCase):
+    async def test_upload_scores_selected_role(self):
+        resumes = AsyncMock()
+        resumes.find_one_and_replace.return_value = {"_id": ObjectId()}
+        user = {"id": str(ObjectId())}
+        file = UploadFile(BytesIO(b"Skills: Python, SQL"), filename="cv.txt")
+        with patch("app.routes.resume.get_database", return_value={"resumes": resumes}), \
+             patch("app.routes.resume.settings.ATS_ENABLED", True), \
+             patch("app.routes.resume.parse_resume_to_structured_context", return_value={}):
+            await upload_resume(file, user, " Data Analyst ")
+            doc = resumes.find_one_and_replace.await_args.args[1]
+            self.assertEqual(doc["ats_role"], "Data Analyst")
+            result = calculate_ats_score(doc["parsed_text"], "Data Analyst")
+            self.assertEqual(doc["ats_score"], result["score"])
+            self.assertEqual(doc["ats_missing_keywords"], result["missing_keywords"])
+            with self.assertRaises(HTTPException) as error:
+                await upload_resume(file, user, "   ")
+            self.assertEqual(error.exception.status_code, 422)
+
     def test_valid_docx_and_invalid_files(self):
         buf = BytesIO()
         with ZipFile(buf, "w") as doc:

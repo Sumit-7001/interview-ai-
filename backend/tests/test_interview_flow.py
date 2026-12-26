@@ -13,6 +13,35 @@ from app.services.audio_service import analyze_voice
 
 
 class InterviewFlowTests(IsolatedAsyncioTestCase):
+    async def test_resume_is_opt_in_for_opening_and_followup(self):
+        user = {"id": str(ObjectId())}
+        context = {"projects": [{"name": "PrivateProjectXYZ"}]}
+        for kind in ("Technical", "Mixed", "HR", "Behavioral", "Resume-Based"):
+            with self.subTest(kind=kind):
+                sessions = AsyncMock()
+                sessions.find_one.side_effect = lambda *_: {
+                    **sessions.insert_one.await_args.args[0], "_id": ObjectId()
+                }
+                db = {"interviews": sessions, "resumes": AsyncMock()}
+                payload = interview.InterviewCreate(role="Developer", experience_level="Mid", interview_type=kind)
+                with (
+                    patch.object(interview, "get_database", return_value=db),
+                    patch.object(interview, "get_or_create_resume_context", return_value=context) as load,
+                    patch("app.ai.interview_engine.call_llm_json", return_value=None) as model,
+                ):
+                    session = await interview.create_interview(payload, user)
+                    await interview._save_answer(db, session, session["questions"][0],
+                                                 "I would test the inputs.", None, None, None, None)
+                    prompts = [call.args[0] for call in model.await_args_list]
+                    self.assertTrue(prompts)
+                    if kind == "Resume-Based":
+                        self.assertEqual(load.await_count, 2)
+                        self.assertIn("PrivateProjectXYZ", prompts[0])
+                        self.assertIn("PrivateProjectXYZ", prompts[-1])
+                    else:
+                        load.assert_not_awaited()
+                        self.assertNotIn("PrivateProjectXYZ", str(prompts))
+
     async def test_selected_question_takes_priority_over_company_and_format(self):
         for kind, phrase in (("HR", "career"), ("Behavioral", "disagreement")):
             args = dict(role="Data Analyst", experience_level="Entry", interview_type=kind,

@@ -174,6 +174,8 @@ async def generate_opening_question(
         return {"question": question, "current_topic": "Career goals" if interview_type == "HR" else "Teamwork",
                 "stage": "opening", "difficulty": "easy", "question_type": interview_type.lower(), "tts_text": question}
 
+    if interview_type != "Resume-Based":
+        resume_context = {}
     projects = [project for project in (resume_context.get("projects") or [])
                 if isinstance(project, dict) and isinstance(project.get("name"), str) and project["name"].strip()]
     experience = resume_context.get("experience", [])
@@ -595,6 +597,8 @@ async def process_candidate_answer_and_next_question(
     if current_topic and current_topic not in topics_list:
         topics_list.append(current_topic)
 
+    if interview_type != "Resume-Based":
+        resume_context = {}
     current_format = next_format = interview_type
     if interview_type == "Mixed":
         formats = ("Technical", "Behavioral", "HR")

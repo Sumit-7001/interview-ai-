@@ -3,7 +3,7 @@ import { useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from
 import { RotateCcw, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { getSoftGeminiVoice, speakText, stopSpeech } from '../lib/interviewAudio';
 
-export default function InterviewerVoice({ ref, voiceUrl, question, disabled, quiet, conversation, speaking, onSpeaking, onFinished, onInterrupt }) {
+export default function InterviewerVoice({ ref, playback, voiceUrl, question, disabled, quiet, conversation, speaking, onSpeaking, onFinished, onInterrupt }) {
   const cached = useRef(new Map());
   const [speaker, setSpeaker] = useState(() => localStorage.getItem('elevenlabs-speaker') || 'default');
   function selectSpeaker(name) {
@@ -61,10 +61,32 @@ export default function InterviewerVoice({ ref, voiceUrl, question, disabled, qu
   async function playCloud(preview) {
     const controller = new AbortController();
     const player = new Audio();
-    let url;
+    let url, meter;
+    // Tap playback without rerouting the audio or requesting a microphone.
+    player.onplaying = () => {
+      if (meter || !player.captureStream || !window.AudioContext) return;
+      try {
+        const stream = player.captureStream();
+        if (!stream.getAudioTracks().length) return;
+        meter = new AudioContext();
+        const analyser = meter.createAnalyser();
+        analyser.fftSize = 1024;
+        meter.createMediaStreamSource(stream).connect(analyser);
+        const samples = new Float32Array(analyser.fftSize);
+        playback.current = () => {
+          if (meter.state !== 'running') return null;
+          analyser.getFloatTimeDomainData(samples);
+          let power = 0;
+          for (const sample of samples) power += sample * sample;
+          return Math.min(1, Math.sqrt(power / samples.length) * 6);
+        };
+      } catch { /* Keep normal playback on browsers without audio capture. */ }
+    };
     const job = { dispose() {
       controller.abort();
-      player.onended = player.onerror = null;
+      player.onplaying = player.onended = player.onerror = null;
+      playback.current = null;
+      meter?.close().catch(() => {});
       player.pause();
       if (url) URL.revokeObjectURL(url);
     } };

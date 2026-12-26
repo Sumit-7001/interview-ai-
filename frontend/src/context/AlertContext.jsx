@@ -10,6 +10,13 @@ function SymbolBadge({ type }) {
   return <span className="notice-symbol"><Icon size={22} aria-hidden="true"/></span>;
 }
 
+function SoundWave() {
+  return <span className="notice-wave" aria-hidden="true">
+    {[5, 10, 6, 16, 26, 14, 8, 20, 34, 22, 10, 16].map((height, i) =>
+      <i key={i} style={{ height }} />)}
+  </span>;
+}
+
 function Confirmation({ data, close }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -24,7 +31,9 @@ function Confirmation({ data, close }) {
       onClick={event => { if (event.target === ref.current) close(false); }}>
       <div className="notice-body">
         <header>
+          <SoundWave/>
           <SymbolBadge type={data.icon || data.type}/>
+          <SoundWave/>
           <button className="notice-x" aria-label="Close dialog" onClick={() => close(false)}><X size={18}/></button>
         </header>
         <h2 id="notice-title">{data.title}</h2>
@@ -54,7 +63,7 @@ export const AlertProvider = ({ children }) => {
     const duration = options.duration !== undefined ? options.duration : 4500;
     const title = options.title || (
       type === 'success' ? 'Success' :
-      type === 'error' ? 'Notice' :
+      type === 'error' ? 'Something went wrong' :
       type === 'warning' ? 'Attention' : 'Update'
     );
     const message = typeof options === 'string' ? options : options.message;
@@ -67,7 +76,7 @@ export const AlertProvider = ({ children }) => {
       duration,
     };
 
-    setToasts((prev) => [...prev.slice(-4), newToast]); // Keep at most 5 toasts stacked
+    setToasts((prev) => [...prev.filter(t => t.type !== type || t.title !== title || t.message !== message).slice(-4), newToast]); // Keep at most 5 toasts stacked
 
     return id;
   }, []);

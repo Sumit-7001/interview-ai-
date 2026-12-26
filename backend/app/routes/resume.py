@@ -96,8 +96,13 @@ def extract_resume_text(contents: bytes, ext: str) -> str:
 @router.post("/upload", response_model=ResumeOut, status_code=status.HTTP_201_CREATED)
 async def upload_resume(
     file: UploadFile = File(...),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
+    role: Optional[str] = None,
 ):
+    if role is not None:
+        role = role.strip()
+        if not role or len(role) > 100:
+            raise HTTPException(status_code=422, detail="Enter a valid job title.")
     # Validate extension
     ext = (file.filename or "").rpartition(".")[2].lower()
     if ext not in ["pdf", "txt", "docx"]:
@@ -128,13 +133,13 @@ async def upload_resume(
     ats_result = role_for_ats = None
     if settings.ATS_ENABLED:
         try:
-            # Determine role context from user's most recent interview or default
-            db_check = get_database()
-            last_interview = await db_check["interviews"].find_one(
-                {"user_id": ObjectId(current_user["id"])},
-                sort=[("created_at", -1)]
-            )
-            role_for_ats = last_interview.get("role", "Software Engineer") if last_interview else "Software Engineer"
+            role_for_ats = role
+            if not role_for_ats:
+                last_interview = await get_database()["interviews"].find_one(
+                    {"user_id": ObjectId(current_user["id"])},
+                    sort=[("created_at", -1)]
+                )
+                role_for_ats = (last_interview or {}).get("role") or "Software Engineer"
             ats_result = calculate_ats_score(parsed_text, role_for_ats)
         except Exception as e:
             # ATS scoring is non-critical — don't fail the upload
