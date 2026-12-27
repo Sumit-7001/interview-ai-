@@ -1287,14 +1287,8 @@ def is_similar_question(candidate: str, asked_questions: Sequence[str], threshol
 # ── Semi-Adaptive Selection & Budget Helpers ─────────────────────────────────
 
 def choose_followup_budget(topic_number: int = 1, role: str = "") -> int:
-    """
-    Pick a realistic follow-up limit (1 or 2) for a main topic.
-    Alternates naturally so topics get 1 or 2 follow-ups — NEVER unlimited.
-    """
-    # Deterministic pattern across topics (e.g., 2, 1, 2, 1, 2...) shifted subtly by role
-    offset = sum(ord(c) for c in (role or "")) % 2
-    budget = 2 if (topic_number + offset) % 2 == 1 else 1
-    return max(1, min(MAX_FOLLOWUPS_PER_TOPIC, budget))
+    """A clarification is optional and never starts a second round of probing."""
+    return 1
 
 
 def pick_preferred_style(used_styles: Optional[Sequence[str]] = None, turn_index: int = 0) -> str:

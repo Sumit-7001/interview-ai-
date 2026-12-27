@@ -1,0 +1,104 @@
+.history-shell { display:flex; min-height:100dvh; background:#f6f8fc; color:#111c35; }
+.ih {
+  --line:#e2e9f3; --blue:#214fe2; --muted:#576981;
+  flex:1; width:100%; min-width:0; max-width:1440px; margin-inline:auto;
+  padding:26px clamp(20px,3vw,50px) 48px; font-size:13px; letter-spacing:-.015em;
+  container-type:inline-size;
+}
+.ih :where(header, a, button, dt, label, .ih-overview, .ih-tools, .ih-tabs, .ih-role, .ih-actions, .ih-status) {
+  display:flex; align-items:center; gap:8px;
+}
+.ih header { justify-content:space-between; margin-bottom:22px; flex-wrap:wrap; }
+.ih h1 { font-size:clamp(24px,2vw,30px); font-weight:700; letter-spacing:-.05em; }
+.ih .action { font-size:13px; min-height:40px; padding-inline:17px; }
+.ih-overview {
+  background:linear-gradient(105deg,#edf6ff 5%,#eef6ffe8 49%,#e8f4ff10 92%),url('../assets/interview-valley.webp') center 72% / cover;
+  border-radius:21px; border:1px solid #d2e5fc; padding:23px 3%; gap:0; margin-bottom:23px;
+}
+.ih-overview div { padding-inline:clamp(20px,3cqw,50px); }
+.ih-overview div:first-child { padding-left:0; }
+.ih-overview div + div { border-left:1px solid #bdcde1; }
+.ih dt { color:#344968; font-weight:550; }
+.ih dt svg { width:18px; height:18px; color:var(--blue); }
+.ih dt:has(.lucide-trending-up) svg { color:#008461; }
+.ih dt:has(.lucide-trophy) svg { color:#b56206; }
+.ih dd { font-size:30px; font-weight:660; line-height:1.2; margin-top:8px; letter-spacing:-.045em; }
+.ih dd small { color:#526683; font-size:14px; font-weight:500; letter-spacing:0; }
+.ih-panel { background:white; border:1px solid var(--line); border-radius:20px; overflow:hidden; box-shadow:0 5px 20px #17295305; }
+.ih-tools { padding:17px 21px; flex-wrap:wrap; gap:10px; }
+.ih-tabs { margin-right:auto; gap:3px; }
+.ih-tabs button { font-weight:550; padding:9px 12px; border-radius:10px; color:var(--muted); }
+.ih-tabs span { font-size:11px; padding:1px 6px; background:#eff3f8; border-radius:9px; }
+.ih-tabs button:hover { background:#f5f8ff; }
+.ih-tabs [aria-pressed=true] { color:var(--blue); background:#edf3ff; }
+.ih-tabs [aria-pressed=true] span { background:#dbe6ff; }
+.ih label { border:1px solid var(--line); border-radius:11px; color:var(--muted); padding-inline:11px; height:39px; }
+.ih-search { width:clamp(215px,23cqw,330px); }
+.ih input,.ih select { color:#243550; min-width:0; height:100%; outline:none; flex:1; }
+.ih input::placeholder { color:#647690; }
+.ih select { cursor:pointer; }
+.ih :is(button,a):focus-visible,.ih label:focus-within { outline:2px solid var(--blue); outline-offset:2px; }
+.ih-row {
+  display:grid; align-items:center; gap:14px;
+  grid-template-columns:minmax(0,1fr) 15% 14% 13% 158px;
+  padding:18px 24px; border-top:1px solid var(--line);
+}
+.ih-labels { padding-block:11px; background:#f8fafd; color:var(--muted); font-size:12px; font-weight:550; }
+.ih li:hover { background:#fbfcff; }
+.ih-role { gap:13px; overflow-wrap:anywhere; }
+.ih-role i { display:grid; place-items:center; width:42px; height:42px; flex:none; border-radius:13px; background:#edf3ff; color:var(--blue); }
+.ih-role i[data-type=Behavioral] { background:#f4edff; color:#7a42c9; }
+.ih-role i[data-type=HR] { background:#fff4df; color:#b35e0b; }
+.ih-role i[data-type=Resume-Based] { background:#def9f3; color:#008465; }
+.ih h2 { font-size:15px; font-weight:620; letter-spacing:-.025em; }
+.ih-role p,.ih time small,.ih-result { color:var(--muted); font-size:12px; }
+.ih-role p,.ih time small { display:block; margin-top:3px; }
+.ih-status { gap:6px; width:fit-content; font-weight:550; font-size:12px; padding:5px 10px; border-radius:20px; background:#f2efff; color:#6541b7; }
+.ih-status::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.ih-status[data-done=true] { background:#e3f9f1; color:#057352; }
+.ih-result b { font-size:15px; color:#172945; }
+.ih progress { display:block; width:75px; height:5px; margin-top:4px; border:0; border-radius:9px; overflow:hidden; background:#e9eef8; }
+.ih progress::-webkit-progress-bar { background:#e9eef8; }
+.ih progress::-webkit-progress-value { background:var(--blue); border-radius:9px; }
+.ih progress::-moz-progress-bar { background:var(--blue); }
+.ih-actions { justify-content:flex-end; }
+.ih-actions a,.ih-actions button { justify-content:center; height:36px; border-radius:10px; }
+.ih-actions a { width:114px; font-weight:580; color:var(--blue); background:#eef4ff; }
+.ih-actions a:hover { color:white; background:var(--blue); }
+.ih-actions button { width:34px; color:#74839a; }
+.ih-actions button:hover { background:#fff0ef; color:#b42318; }
+.ih-empty { display:grid; justify-items:center; gap:10px; padding:52px 16px; border-top:1px solid var(--line); }
+.ih-empty :is(a,button) { color:var(--blue); }
+@container (max-width: 865px) {
+  .ih-tools { padding:14px; }
+  .ih-tabs { width:100%; }
+  .ih-search { flex:1; min-width:150px; }
+  .ih-labels { display:none; }
+  .ih li { grid-template-columns:1fr auto auto; gap:13px; padding:16px; }
+  .ih-role { grid-column:1/3; }
+  .ih-status { grid-area:1/3; justify-self:end; }
+  .ih time small { display:inline; margin-left:7px; }
+  .ih-overview { background-position:center bottom; }
+  .ih-overview div { padding-inline:15px; }
+}
+@container (max-width: 540px) {
+  .ih header { margin-bottom:14px; }
+  .ih h1 { font-size:21px; }
+  .ih .action { padding-inline:11px; font-size:12px; min-height:36px; }
+  .ih-overview { justify-content:space-around; padding:17px 4px; margin-bottom:16px; background-image:linear-gradient(#eef6ffdc,#eef6ffcf),url('../assets/interview-valley.webp'); }
+  .ih-overview div { text-align:center; flex:1; padding:0; }
+  .ih dt { display:block; font-size:11px; }
+  .ih dt svg { margin:0 auto 5px; }
+  .ih dd { font-size:23px; }
+  .ih dd small { font-size:11px; }
+  .ih-tabs { justify-content:space-between; flex-wrap:wrap; }
+  .ih-tabs button { padding:8px 5px; font-size:12px; gap:4px; }
+  .ih-tabs span { padding:0 4px; }
+  .ih label { font-size:12px; padding-inline:7px; gap:4px; }
+  .ih li { grid-template-columns:minmax(0,1fr) auto; gap:11px 6px; }
+  .ih-role { grid-column:1/-1; }
+  .ih-status { grid-area:2/2; }
+  .ih time { font-size:12px; color:var(--muted); }
+  .ih-actions { gap:3px; }
+  .ih-actions a { width:103px; font-size:12px; }
+}

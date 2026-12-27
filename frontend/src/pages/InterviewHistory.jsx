@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Search, SlidersHorizontal, ArrowLeft, Trash2, Award } from 'lucide-react';
+import { Search, ArrowUpDown, ArrowRight, Trash2, Plus, CheckCircle2, TrendingUp, Trophy, CodeXml, MessagesSquare, BriefcaseBusiness, FileText, Layers } from 'lucide-react';
+import './InterviewHistory.css';
 import Sidebar from '../components/Sidebar';
 import { useAlert } from '../context/AlertContext';
 import API from '../services/api';
@@ -99,144 +100,108 @@ const InterviewHistory = () => {
     );
   }
 
+  const completed = interviews.filter(item => item.status === 'completed');
+  const scores = completed.map(item => item.overall_score).filter(Number.isFinite);
+  const average = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : '—';
+  const best = scores.length ? Math.round(Math.max(...scores)) : '—';
+  const filters = [
+    ['all', 'All', interviews.length],
+    ['active', 'In progress', interviews.filter(item => item.status === 'active').length],
+    ['completed', 'Completed', completed.length],
+  ];
+
   return (
-    <div className="min-h-screen flex bg-cream">
-      <Sidebar />
-
-      {/* Main Panel */}
-      <main className="flex-1 p-8 md:p-12 overflow-y-auto max-w-7xl">
-        <div className="mb-8 flex items-center gap-4">
-          <Link to="/dashboard" className="text-gray-400 hover:text-midnight md:hidden">
-            <ArrowLeft size={20} />
-          </Link>
-          <div>
-            <h1 className="font-display font-extrabold text-3xl text-midnight">Session History</h1>
-            <p className="text-gray-500 text-sm mt-1">Review all your previous mock interviews and metrics.</p>
-          </div>
-        </div>
-
-        {/* Filters Panel */}
-        <div className="glass-card p-5 mb-8 border border-cream-border/60 flex flex-col md:flex-row items-center justify-between gap-4">
-          {/* Search */}
-          <div className="relative w-full md:w-72">
-            <span className="absolute inset-y-0 left-3 flex items-center text-gray-400">
-              <Search size={16} />
-            </span>
-            <input
-              type="text"
-              placeholder="Search role, company or format…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-cream-border focus:outline-none focus:ring-2 focus:ring-primary/10 text-xs bg-white"
-            />
-          </div>
-
-          {/* Selector options */}
-          <div className="flex flex-wrap items-center gap-4 w-full md:w-auto">
-            <div className="flex items-center gap-2 text-xs w-full sm:w-auto">
-              <SlidersHorizontal size={14} className="text-gray-400" />
-              <span className="text-gray-500 font-semibold">Filter:</span>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-2 rounded-lg border border-cream-border text-xs bg-white focus:outline-none focus:ring-1 focus:ring-primary"
-              >
-                <option value="all">All Sessions</option>
-                <option value="completed">Completed Only</option>
-                <option value="active">In Progress Only</option>
-              </select>
+    <div className="history-shell">
+      <Sidebar/>
+      <main className="ih">
+        <header>
+          <h1>Interview history</h1>
+          <Link className="action action-blue" to="/interview/new"><Plus size={17}/> New interview</Link>
+        </header>
+        <dl className="ih-overview" aria-label="All-time interview statistics">
+          <div><dt><CheckCircle2/>Completed</dt><dd>{completed.length}</dd></div>
+          <div><dt><TrendingUp/>Average score</dt><dd>{average}<small> / 100</small></dd></div>
+          <div><dt><Trophy/>Best score</dt><dd>{best}<small> / 100</small></dd></div>
+        </dl>
+        <section className="ih-panel" aria-label="Interview sessions">
+          <div className="ih-tools">
+            <div className="ih-tabs" role="group" aria-label="Session status">
+              {filters.map(([value, label, count]) =>
+                <button key={value} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>
+                  {label} <span>{count}</span>
+                </button>)}
             </div>
-
-            <div className="flex items-center gap-2 text-xs w-full sm:w-auto">
-              <span className="text-gray-500 font-semibold">Sort By:</span>
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="px-3 py-2 rounded-lg border border-cream-border text-xs bg-white focus:outline-none focus:ring-1 focus:ring-primary"
-              >
-                <option value="date_desc">Latest Date</option>
-                <option value="date_asc">Oldest Date</option>
-                <option value="score_desc">Highest Score</option>
-                <option value="score_asc">Lowest Score</option>
+            <label className="ih-search">
+              <Search size={16}/>
+              <input type="search" aria-label="Search role, company or format" placeholder="Role, company or format"
+                value={searchQuery} onChange={e => setSearchQuery(e.target.value)}/>
+            </label>
+            <label className="ih-sort">
+              <ArrowUpDown size={15}/>
+              <select aria-label="Sort interviews" value={sortBy} onChange={e => setSortBy(e.target.value)}>
+                <option value="date_desc">Newest first</option>
+                <option value="date_asc">Oldest first</option>
+                <option value="score_desc">Highest score</option>
+                <option value="score_asc">Lowest score</option>
               </select>
+            </label>
+          </div>
+          <span className="sr-only" role="status">{filteredInterviews.length} matching sessions</span>
+          {filteredInterviews.length ? <>
+            <div className="ih-row ih-labels" aria-hidden="true">
+              <span>Interview</span><span>Started</span><span>Status</span><span>Result</span>
             </div>
-          </div>
-        </div>
-
-        {/* Results grid */}
-        {filteredInterviews.length === 0 ? (
-          <div className="glass-card p-12 text-center border border-dashed border-cream-border rounded-xl">
-            <span className="text-sm text-gray-500">No mock interview sessions match your current filter.</span>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {filteredInterviews.map((item) => (
-              <div 
-                key={item.id} 
-                className="glass-card p-6 border border-cream-border/60 flex flex-col justify-between hover:shadow-premium hover:-translate-y-0.5 transition-all duration-300"
-              >
-                <div>
-                  <div className="flex justify-between items-start mb-3">
-                    <span className="text-[10px] uppercase font-bold text-primary tracking-wider px-2 py-0.5 rounded bg-primary/5 border border-primary/10">
-                      {item.interview_type}
-                    </span>
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                      item.status === 'completed' 
-                        ? 'bg-green-50 text-green-700 border-green-200' 
-                        : 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                    }`}>
-                      {item.status.toUpperCase()}
-                    </span>
-                  </div>
-
-                  <h3 className="font-display font-extrabold text-xl text-midnight truncate">{item.role}</h3>
-                  <span className="text-xs text-gray-400 mt-1 flex items-center gap-1.5">
-                    <Calendar size={12} />
-                    {new Date(item.created_at).toLocaleDateString(undefined, { dateStyle: 'long' })}
-                  </span>
-                  
-                  {item.status === 'completed' && item.overall_score !== null && (
-                    <div className="mt-4 flex items-center gap-1.5 text-midnight">
-                      <Award size={16} className="text-primary" />
-                      <span className="text-sm">Overall Score: <b>{item.overall_score}/100</b></span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-6 pt-4 border-t border-cream-border/40 flex justify-between items-center gap-3">
-                  <button 
-                    onClick={(e) => handleDelete(item.id, e)}
-                    className="text-red-500 hover:text-red-700 p-2 rounded-xl hover:bg-red-50 transition-colors"
-                    title="Delete session"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-
-                  <div className="flex gap-2">
-                    {item.status === 'completed' ? (
-                      <Link 
-                        to={`/reports/${item.id}`} 
-                        className="bg-primary hover:bg-primary-dark text-white px-4 py-2 rounded-xl text-xs font-semibold shadow-glow transition-all"
-                      >
-                        View Performance Report
-                      </Link>
-                    ) : (
-                      <Link 
-                        to={`/interview/${item.id}`} 
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-xs font-semibold transition-colors"
-                      >
-                        Resume Practice
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+            <ul>
+              {filteredInterviews.map(item =>
+                <Session key={item.id} item={item} onDelete={handleDelete}/>)}
+            </ul>
+          </> : <div className="ih-empty">
+            {interviews.length ? <>
+              <h2>No matching interviews</h2>
+              <button onClick={() => { setStatusFilter('all'); setSearchQuery(''); }}>Clear filters</button>
+            </> : <>
+              <h2>No interviews yet</h2>
+              <Link to="/interview/new">Start your first interview <ArrowRight size={16}/></Link>
+            </>}
+          </div>}
+        </section>
       </main>
     </div>
   );
 };
+
+const formats = { Technical: CodeXml, Behavioral: MessagesSquare, HR: BriefcaseBusiness, 'Resume-Based': FileText };
+
+function Session({ item, onDelete }) {
+  const done = item.status === 'completed';
+  const Icon = formats[item.interview_type] || Layers;
+  const start = item.created_at && new Date(item.created_at);
+  const answered = item.questions?.filter(q => q.answer_text?.trim()).length || 0;
+  const score = Number.isFinite(item.overall_score) ? Math.round(item.overall_score) : null;
+  return <li className="ih-row">
+    <div className="ih-role">
+      <i data-type={item.interview_type}><Icon size={20}/></i>
+      <div><h2>{item.role}</h2><p>{[item.interview_type, item.company_domain, item.experience_level].filter(Boolean).join(' · ')}</p></div>
+    </div>
+    <time dateTime={item.created_at || undefined}>
+      {start ? start.toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '—'}
+      {start && <small>{start.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}</small>}
+    </time>
+    <span className="ih-status" data-done={done}>{done ? 'Completed' : 'In progress'}</span>
+    <div className="ih-result">
+      {done ? score === null ? 'Unscored' : <>
+        <b>{score}</b> / 100
+        <progress aria-label="Overall score" value={score} max="100"/>
+      </> : answered ? answered + ' answered' : 'No answers yet'}
+    </div>
+    <div className="ih-actions">
+      <Link to={done ? '/reports/' + item.id : '/interview/' + item.id}>
+        {done ? 'View report' : 'Resume'} <ArrowRight size={15}/>
+      </Link>
+      <button title="Delete session" aria-label={'Delete ' + item.role + ' interview ' + (start?.toLocaleString() || '')}
+        onClick={e => onDelete(item.id, e)}><Trash2 size={16}/></button>
+    </div>
+  </li>;
+}
 
 export default InterviewHistory;

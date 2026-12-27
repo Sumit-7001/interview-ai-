@@ -1,19 +1,4 @@
-"""
-Interview Engine — Dynamic, Resume-Centric Human Interview Intelligence.
-
-This engine transforms the interview into an authentic, human-like dialogue:
-1. RESUME-DRIVEN OPENING: Never asks generic 'tell me about yourself'.
-   Directly picks a real project or internship from the candidate's resume.
-2. ANSWER-AWARE COUNTER-QUESTIONS: Evaluates what the candidate said, detects
-   missing concepts, and generates counter-questions drilling into their specific claims.
-3. ADAPTIVE BEHAVIOR:
-   - "I don't know" / weak → Guides from another angle with a simpler conceptual question.
-   - Vague → Asks for a concrete example or individual contribution.
-   - Strong → Raises difficulty, asks trade-offs, edge cases, 10x scale.
-   - Mentions tech → Drills into that exact technology.
-4. TOPIC CONTINUITY: Spends 2-3 turns exploring a project in depth before
-   smoothly pivoting to the next resume topic.
-"""
+"""Interview engine with independent questions and occasional targeted clarifications."""
 
 import re
 import asyncio
@@ -426,144 +411,35 @@ async def generate_opening_question(
 
 # ── Intelligent Answer-Driven Counter-Question Heuristic Fallback ────────────
 
-def _heuristic_counter_question(
-    prev_question: str,
-    candidate_answer: str,
-    current_topic: str,
-    turns_on_topic: int,
-    resume_context: Dict[str, Any],
-    topics_discussed: Optional[List[str]] = None,
-) -> Dict[str, Any]:
-    """
-    Intelligent answer-driven counter-question fallback when LLM is offline or invalid.
-    Extracts explicit claims, technologies, and reasoning directly from candidate's answer.
-    """
-    answer_lower = candidate_answer.lower().strip()
-    words = candidate_answer.split()
-    word_count = len(words)
-
-    # 1. Handle "I don't know" or empty refusal
-    dont_know_signals = ["don't know", "dont know", "not sure", "no idea", "forgot", "can't recall", "cant recall"]
-    if any(sig in answer_lower for sig in dont_know_signals) or word_count < 3:
-        return {
-            "candidate_behavior": "dont_know",
-            "detected_topics": [],
-            "missing_concepts": ["core concept explanation"],
-            "feedback": "No problem! Interviews are a discussion. Let's look at this from a different angle.",
-            "next_question": f"Let's take a step back on {current_topic}: conceptually, what problem does this approach solve, and what is the primary benefit of using it?",
-            "question_type": "pivot_angle",
-            "difficulty": "easy",
-            "current_topic": current_topic,
-            "switch_topic": False,
-        }
-
-    # 2. Extract technologies mentioned
-    known_techs = [
-        "FastAPI", "React", "MongoDB", "Python", "JavaScript", "TypeScript", "Node.js", "Express",
-        "Django", "Flask", "PostgreSQL", "MySQL", "Redis", "Docker", "Kubernetes", "WebSockets",
-        "GraphQL", "REST", "LangChain", "PyTorch", "TensorFlow", "OpenCV", "Whisper", "Next.js",
-        "SQL", "Excel", "Power BI", "Tableau", "Pandas", "NumPy", "DAX", "SAP MM", "SAP",
-        "Power Query", "ETL", "Statistics", "Pivot Tables", "VLOOKUP",
-    ]
-    mentioned_techs = [tech for tech in known_techs if re.search(r'\b' + re.escape(tech.lower()) + r'\b', answer_lower)]
-
-    # 3. Detect explicit claims and conversational intent
-    has_sql = re.search(r"\b(sql|joins?|groupby|group by|postgresql|mysql)\b", answer_lower)
-    has_bi = any(w in answer_lower for w in ["power bi", "powerbi", "dax"])
-    has_excel = any(w in answer_lower for w in ["excel", "vlookup", "pivot table", "pivot", "power query"])
-    has_sap = re.search(r"\b(sap|procurement|purchase order|goods receipt|purchase requisition)\b", answer_lower)
-    has_cleaning = any(w in answer_lower for w in ["cleaning", "clean", "outlier", "outliers", "missing values", "null", "fillna", "dropna", "iqr"])
-    has_async = any(w in answer_lower for w in ["async", "asynchronous", "asyncio"])
-    has_realtime = any(w in answer_lower for w in ["real-time", "realtime", "websocket", "streaming"])
-    has_backend_choice = any(w in answer_lower for w in ["backend", "server", "api"]) and any(t in answer_lower for t in ["fastapi", "flask", "django", "express", "node"])
-    because_match = re.search(r'because\s+(.+)', candidate_answer, re.IGNORECASE)
-
-    next_q = None
-    detected = mentioned_techs[:]
-    missing = []
-    question_type = "counter_question"
-
-    if has_sql:
-        next_q = "You mentioned SQL querying. How do you differentiate between Aggregate and Scalar functions in SQL, and when would you use a window function like DENSE_RANK over RANK?"
-        detected.append("SQL query optimization")
-        missing.append("aggregate vs scalar functions and window ranking")
-        question_type = "counter_question"
-    elif has_bi:
-        next_q = "You highlighted Business Intelligence dashboards. How do you implement Dynamic Row-Level Security (RLS) in Power BI using USERPRINCIPALNAME() for enterprise users?"
-        detected.append("Power BI & RLS")
-        missing.append("dynamic DAX filtering with USERPRINCIPALNAME")
-        question_type = "counter_question"
-    elif has_excel:
-        next_q = "You mentioned Excel. How do you leverage Pivot Tables and Power Query for automated data cleanup, and what are the advantages of INDEX/MATCH or XLOOKUP over traditional VLOOKUP?"
-        detected.append("Advanced Excel Analysis")
-        missing.append("data modeling and lookup resilience")
-        question_type = "counter_question"
-    elif has_sap:
-        next_q = "You referred to enterprise procurement. What is the fundamental difference between a Purchase Requisition (PR) and a Purchase Order (PO), and how does 3-way matching operate?"
-        detected.append("SAP MM & Procurement")
-        missing.append("procurement controls and invoice reconciliation")
-        question_type = "counter_question"
-    elif has_cleaning:
-        next_q = "How do you detect and handle numerical outliers using the Interquartile Range (IQR) method in Python Pandas, and how do you decide whether to impute or drop missing records?"
-        detected.append("Data Hygiene & Outlier Treatment")
-        missing.append("IQR formula and imputation trade-offs")
-        question_type = "counter_question"
-    elif has_async:
-        next_q = "You mentioned asynchronous APIs. Where did you use asynchronous processing in your project, and what benefit did it provide?"
-        detected.append("asynchronous processing")
-        missing.append("concurrency handling and non-blocking I/O")
-        question_type = "deep_dive"
-    elif has_realtime:
-        next_q = "You mentioned real-time communication. How did you implement that in your application, and why did you choose WebSockets?"
-        detected.append("real-time communication")
-        missing.append("socket connection lifecycle and event handling")
-        question_type = "deep_dive"
-    elif has_backend_choice:
-        backend_tech = next((t for t in ["FastAPI", "Django", "Flask", "Express", "Node.js"] if t.lower() in answer_lower), "your backend framework")
-        next_q = f"Why did you choose {backend_tech} for the backend?"
-        detected.append(backend_tech)
-        missing.append(f"architectural rationale for {backend_tech}")
-        question_type = "counter_question"
-    elif because_match and mentioned_techs:
-        tech = mentioned_techs[0]
-        reason_clause = because_match.group(1)[:120].strip().rstrip(".")
-        next_q = f"You mentioned that {reason_clause}. Why was {tech} a better choice for this in your project compared to alternatives?"
-        missing.append(f"evaluation of {tech}")
-        question_type = "counter_question"
-    elif because_match:
-        reason_clause = because_match.group(1)[:120].strip().rstrip(".")
-        next_q = f"You mentioned that {reason_clause}. Can you walk through the trade-offs or an edge case of that in {current_topic}?"
-        missing.append("trade-offs and edge cases")
-        question_type = "counter_question"
-    elif mentioned_techs:
-        tech = mentioned_techs[0]
-        next_q = f"What specific role did {tech} play in {current_topic}, and how did you handle data flow through it?"
-        missing.append(f"{tech} architecture")
-        question_type = "counter_question"
-    else:
-        # Quote a key phrase directly when natural; keep phrasing conceptual for CS/syllabus topics.
-        key_phrase = " ".join(words[:6]).rstrip(",.")
-        if turns_on_topic >= 2:
-            next_q = f"What trade-offs or edge cases come up with that approach in {current_topic}?"
-        else:
-            next_q = f"Building on your point about '{key_phrase}' — why does that work that way in {current_topic}, and what is its time or practical trade-off?"
-        missing.append("trade-offs and deeper reasoning")
-        question_type = "follow_up"
-
-    return {
-        "candidate_behavior": "strong" if word_count > 8 else "satisfactory",
-        "detected_topics": list(dict.fromkeys(detected)),
-        "missing_concepts": missing,
-        "feedback": "Clear explanation acknowledging your technical decisions.",
-        "next_question": next_q,
-        "question_type": question_type,
-        "difficulty": "medium",
-        "current_topic": current_topic,
-        "switch_topic": False,
-    }
+def _offline_clarification(question: str, answer: str) -> Optional[str]:
+    """Only probe an identifiable gap when the evaluator is offline."""
+    text = answer.lower()
+    if re.search(r"\b(?:i|we) (?:used|chose|picked|selected|implemented)\b", text):
+        if re.search(r"\b(?:why|reason|rationale)\b", question, re.I) and not re.search(
+            r"\b(?:because|since|so|to|for|needed|avoid|reduce|faster|simpler)\b", text
+        ):
+            return "What requirement made that choice a good fit?"
+    if re.search(r"\b(?:i|we) (?:improved|optimized|reduced|increased|sped up)\b", text):
+        if not re.search(r"\d|\b(?:measured|benchmark|tested|compared|metrics|verified)\b", text):
+            return "How did you check whether that change made a difference?"
+    if re.search(r"\bwe\b", text) and not re.search(r"\bi\b", text) and re.search(
+        r"\b(?:your role|personally|your contribution)\b", question, re.I
+    ):
+        return "Which part of that work did you handle yourself?"
+    return None
 
 
-# ── Answer Processing & Counter-Question Engine ───────────────────────────────
+def _needs_clarification(turn: dict) -> bool:
+    scores = turn["answer_analysis"]
+    return (
+        turn.get("question_kind") == "follow_up"
+        and not turn.get("switch_topic")
+        and turn.get("candidate_behavior") not in ("strong", "dont_know")
+        and bool(turn["missing_concepts"])
+        and scores["relevance"] >= 50
+        and min(scores["completeness"], scores["clarity"]) < 70
+    )
+
 
 def _practice_estimate(answer, declined):
     """Measure detail and structure only. This cannot verify correctness."""
@@ -631,9 +507,11 @@ def _looks_like_followup(question: str, prev_topic: str) -> bool:
 
 
 def _is_obviously_dont_know(answer: str) -> bool:
-    lower = (answer or "").strip().lower()
-    signals = ("don't know", "dont know", "not sure", "no idea", "forgot", "can't recall", "cant recall", "skip")
-    return any(sig in lower for sig in signals) or len(lower.split()) < 3
+    text = answer.strip().lower().replace("’", "'").strip(" .!?")
+    return bool(re.fullmatch(
+        r"(?:sorry[, ]+)?(?:i(?:'m| am)? )?(?:really )?(?:don'?t know|do not know|not sure|no idea|forgot|can'?t recall|"
+        r"skip(?: this)?(?: question)?|next(?: question)?|pass|জানি না|আমি জানি না)(?: (?:this|that|the answer|please))?", text
+    ))
 
 
 async def process_candidate_answer_and_next_question(
@@ -660,9 +538,8 @@ async def process_candidate_answer_and_next_question(
     Semi-adaptive interview intelligence pass with semantic competency tracking:
     1. Evaluates the candidate's answer (relevance, accuracy, completeness, clarity).
     2. Identifies the underlying competency/concept of every question (including rewordings).
-    3. Tracks follow-up count (strictly capped at MAX_FOLLOWUPS_PER_TOPIC = 2 per main topic).
-    4. After 1-2 follow-ups (or 1 clarification on a weak/dont_know answer), automatically
-       switches to an unexplored, non-overlapping competency/concept from the domain syllabus.
+    3. Allows one clarification only when the answer leaves a concrete gap.
+    4. Spaces out clarifications across the session.
     5. Prevents exact, near-duplicate, AND semantically repeated questions.
     """
     cleaned_answer = candidate_answer.strip()
@@ -724,11 +601,8 @@ async def process_candidate_answer_and_next_question(
     else:
         current_followups = max(0, int(followup_count))
 
-    topic_budget = (
-        max(1, min(MAX_FOLLOWUPS_PER_TOPIC, int(max_followups_for_topic)))
-        if max_followups_for_topic is not None
-        else choose_followup_budget(len(covered_topics), role)
-    )
+    # Apply the new limit even to sessions saved with an older two-probe budget.
+    topic_budget = choose_followup_budget(len(covered_topics), role)
 
     asked_questions = [
         turn.get("question", "")
@@ -744,11 +618,17 @@ async def process_candidate_answer_and_next_question(
         max_followups_for_topic=topic_budget,
         candidate_behavior="dont_know" if _is_obviously_dont_know(cleaned_answer) else None,
     )
+    # History excludes the current question. With a single probe per topic,
+    # excluding the previous three turns spaces probes at least five slots apart.
+    if _is_obviously_dont_know(cleaned_answer):
+        pre_switch, switch_reason = True, "candidate_passed"
+    elif any(turn.get("question_kind") == "follow_up" for turn in conversation_history[-3:] if isinstance(turn, dict)):
+        pre_switch, switch_reason = True, "recent_follow_up"
     if format_rotation:
         pre_switch = True
         switch_reason = "format_rotation"
 
-    next_mode = "new_topic" if pre_switch else "follow_up"
+    next_mode = "new_topic" if pre_switch else "adaptive"
 
     # Pre-select an independent syllabus candidate from an UNEXPLORED, non-overlapping competency
     syllabus_format = next_format if interview_type == "Mixed" else interview_type
@@ -815,66 +695,33 @@ async def process_candidate_answer_and_next_question(
             logger.warning("LLM returned repeated/generic question: %s. Using semi-adaptive fallback.", next_q)
 
     estimated = llm_res is None
+    # Keep the grade even if the model ignores the pacing policy.
+    if result and (result.get("question_kind") == "follow_up" or
+                   result.get("question_type") in ("clarification", "follow_up", "counter_question", "deep_dive") or
+                   not (result.get("switch_topic") or result.get("question_kind") == "new_topic")):
+        if pre_switch or not _needs_clarification(result):
+            result = None
+
     if not result:
-        logger.warning("Using semi-adaptive fallback (mode=%s, reason=%s)", next_mode, switch_reason)
-        if pre_switch:
-            result = {
-                "candidate_behavior": "dont_know" if _is_obviously_dont_know(cleaned_answer) else "satisfactory",
-                "detected_topics": [],
-                "missing_concepts": [],
-                "feedback": "Let's move on to a different topic to cover more ground.",
-                "next_question": next_topic_pick["question"],
-                "question_type": "new_topic",
-                "question_kind": "new_topic",
-                "question_style": next_topic_pick["style"],
-                "difficulty": current_difficulty,
-                "current_topic": next_topic_pick["topic"],
-                "switch_topic": True,
-            }
-        else:
-            if next_format in ("HR", "Behavioral"):
-                beh_followups = [
-                    "What specific action did you take there, and what was the measurable outcome?",
-                    "Looking back, what did you learn from that experience that changed how you work today?",
-                    "How did the other people involved respond to your approach?",
-                    "What would you handle differently if you faced a similar situation again?",
-                    "What constraint made that situation hardest to navigate?",
-                    "How did you know your decision was the right one at the time?",
-                    "What signal told you it was time to adjust your plan?",
-                    "Who did you rely on or communicate with to keep things moving forward?",
-                ]
-                chosen_fu = next(
-                    (q for q in beh_followups if not is_similar_question(q, asked_questions)),
-                    beh_followups[question_number % len(beh_followups)],
-                )
-                result = {
-                    "candidate_behavior": "dont_know" if _is_obviously_dont_know(cleaned_answer) else "satisfactory",
-                    "detected_topics": [],
-                    "missing_concepts": ["specific action and outcome"],
-                    "feedback": "Thank you for sharing that context.",
-                    "next_question": chosen_fu,
-                    "question_type": "follow_up",
-                    "question_kind": "follow_up",
-                    "question_style": "clarification" if _is_obviously_dont_know(cleaned_answer) else "follow_up",
-                    "difficulty": current_difficulty,
-                    "current_topic": current_topic,
-                    "competency": active_competency,
-                    "switch_topic": False,
-                }
-            else:
-                result = _heuristic_counter_question(
-                    prev_question=prev_question,
-                    candidate_answer=cleaned_answer,
-                    current_topic=current_topic,
-                    turns_on_topic=turns_on_topic,
-                    resume_context=resume_context,
-                    topics_discussed=topics_list,
-                )
-                result["question_kind"] = "follow_up"
-                result["competency"] = active_competency
-                result["question_style"] = (
-                    "clarification" if result.get("candidate_behavior") == "dont_know" else "follow_up"
-                )
+        probe = _offline_clarification(prev_question, cleaned_answer) if estimated and not pre_switch else None
+        if probe and is_similar_question(probe, asked_questions):
+            probe = None
+        if not probe and not pre_switch:
+            pre_switch = True
+            switch_reason = "no_clarification_needed"
+        result = {
+            "candidate_behavior": "dont_know" if _is_obviously_dont_know(cleaned_answer) else "satisfactory",
+            "detected_topics": [],
+            "missing_concepts": [],
+            "next_question": probe or next_topic_pick["question"],
+            "question_type": "clarification" if probe else "new_topic",
+            "question_kind": "follow_up" if probe else "new_topic",
+            "question_style": "clarification" if probe else next_topic_pick["style"],
+            "difficulty": current_difficulty,
+            "current_topic": current_topic if probe else next_topic_pick["topic"],
+            "competency": active_competency if probe else next_topic_pick.get("competency", next_topic_pick["topic"]),
+            "switch_topic": not probe,
+        }
 
         if interview_type == "Mixed" and next_format == "Technical":
             options = [
@@ -893,9 +740,9 @@ async def process_candidate_answer_and_next_question(
         elif next_format in ("HR", "Behavioral") and format_rotation:
             prompts = {
                 "Behavioral": [
-                    "What specific action did you take, and how did the other people involved respond?",
-                    "How did you know your approach worked? Give an example of a measurable outcome.",
-                    "What would you do differently if you faced a similar challenge again?",
+                    "Tell me about a time you resolved a disagreement with a teammate.",
+                    "Describe a time you improved a process and measured the result.",
+                    "Tell me about a setback that changed how you plan your work.",
                     "Tell me about a time you adjusted your priorities to help a teammate meet a deadline.",
                     "What feedback did you receive and how did it change your approach?",
                     "How have you handled a mistake that affected someone else?",
@@ -971,7 +818,7 @@ async def process_candidate_answer_and_next_question(
             not format_rotation
             and (same_topic or _looks_like_followup(candidate_q, current_topic))
         )
-        if not estimated and not format_rotation:
+        if not estimated and not format_rotation and candidate_q != next_topic_pick["question"]:
             sem_repeat, sem_reason, detected_comp = await is_semantically_repeated(
                 candidate_question=candidate_q,
                 asked_questions=asked_questions,
@@ -1008,7 +855,7 @@ async def process_candidate_answer_and_next_question(
         result["question_type"] = "new_topic"
         result["question_style"] = result.get("question_style") or next_topic_pick["style"]
     else:
-        # Valid follow-up within the allowed 1-2 limit — still guard against mere rephrasing
+        # Keep a clarification on the same competency.
         candidate_q = result.get("next_question", "")
         if is_similar_question(candidate_q, asked_questions):
             result["next_question"] = (

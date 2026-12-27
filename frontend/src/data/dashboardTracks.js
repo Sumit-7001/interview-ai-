@@ -70,6 +70,12 @@ export const tracks = [
     desc: 'STAR method & teamwork',
   },
   {
+    id: 'mixed',
+    type: 'Mixed',
+    title: 'Mixed interview',
+    desc: 'Technical, behavioral and HR questions',
+  },
+  {
     id: 'resume',
     type: 'Resume-Based',
     title: 'Resume-based',
@@ -214,7 +220,7 @@ export const topics = [
     subtitle: 'SQL, Excel & BI',
     count: '350+ Q&A',
     Icon: DataAnalystIcon,
-    domain: 'TCS NQT / Digital',
+    domain: 'Data Analyst',
     defaultRole: 'Data Analyst',
     interviewType: 'Technical',
   },

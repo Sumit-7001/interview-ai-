@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import PaperFlight from '../components/PaperFlight';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarDays, Plus, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -6,6 +7,8 @@ import PracticeActivity from '../components/PracticeActivity';
 import Sidebar from '../components/Sidebar';
 import { Analytics, Performance, RecentInterviews, WeeklyGoal } from '../components/DashboardCard';
 import { PracticeLibrary, QuickPractice, PracticeOptions } from '../components/PracticeLibrary';
+import { practiceScene } from '../lib/practiceScene';
+import { practiceSetup } from '../lib/practiceSearch';
 import API from '../services/api';
 import './Dashboard.css';
 
@@ -15,6 +18,7 @@ export default function Dashboard() {
   const [params, setParams] = useSearchParams();
   const analytics = params.get('view') === 'analytics';
   const [data, setData] = useState(null);
+  const layout = useRef(null);
   const [library, setLibrary] = useState(null);
   const [today, setToday] = useState(() => new Date());
 
@@ -46,7 +50,18 @@ export default function Dashboard() {
 
   useEffect(() => {
     const search = event => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+      if (event.defaultPrevented || event.altKey || event.shiftKey || event.isComposing) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        const dialog = document.querySelector('dialog[open]');
+        if (dialog) {
+          const input = dialog.querySelector('.practice-library input');
+          if (input) {
+            event.preventDefault();
+            input.focus();
+            input.select();
+          }
+          return;
+        }
         event.preventDefault();
         setLibrary('All');
       }
@@ -57,23 +72,44 @@ export default function Dashboard() {
 
   function choose(item) {
     setLibrary(null);
+    const setup = practiceSetup(item);
     if (item.requiresResume && !data.resume) {
-      navigate('/resume');
+      navigate('/resume', { state: { setup: { type: setup.type } } });
       return;
     }
-    navigate('/interview/new', {
-      state: {
-        role: item.defaultRole,
-        type: item.type || item.interviewType,
-        domain: item.domain || item.company_domain,
-      },
-    });
+    navigate('/interview/new', { state: setup });
   }
 
   const showAnalytics = show => {
     setParams(show ? { view: 'analytics' } : {});
     window.scrollTo(0, 0);
   };
+
+  // Use the same image coordinates for all five windows, including the gaps.
+  useLayoutEffect(() => {
+    if (!data || analytics) return;
+    const root = layout.current;
+    const welcome = root.querySelector('.dash-welcome');
+    const grid = root.querySelector('.quick-grid');
+    const windows = [welcome, ...grid.children];
+    function alignScene() {
+      const [banner, ...cards] = windows.map(el => el.getBoundingClientRect());
+      const scene = practiceScene(banner, grid.getBoundingClientRect(), cards);
+      root.style.setProperty('--scene-size', scene.width + 'px ' + scene.height + 'px');
+      windows.forEach((el, index) => {
+        const { x, y } = scene.offsets[index];
+        el.style.setProperty('--scene-position', x + 'px ' + y + 'px');
+      });
+    }
+    alignScene();
+    const observer = new ResizeObserver(alignScene);
+    [root, grid, ...windows].forEach(el => observer.observe(el));
+    window.addEventListener('resize', alignScene);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', alignScene);
+    };
+  }, [data, analytics]);
 
   if (!data) return <div role="status" className="min-h-screen grid place-items-center bg-cream">
     <span className="w-9 h-9 border-4 border-primary border-t-transparent rounded-full animate-spin"/>
@@ -106,7 +142,7 @@ export default function Dashboard() {
 
         {failed && <p className="dash-error" role="alert">Some data couldn’t load. <button onClick={() => navigate(0)}>Retry</button></p>}
 
-        <div className="dash-layout">
+        <div className="dash-layout" ref={layout}>
           {analytics ? (
             <div className="analytics-column">
               <h1>Interview analytics</h1>
@@ -115,6 +151,7 @@ export default function Dashboard() {
           ) : (
             <>
               <section className="dash-welcome">
+                <PaperFlight/>
                 <h2>Welcome back, {user.first_name || 'there'}!</h2>
                 <p>What would you like to practice today?</p>
                 <div>

@@ -110,7 +110,7 @@ class SemiAdaptiveUnitTests(IsolatedAsyncioTestCase):
                 self.assertEqual(ws_msg["followup_count"], res["followup_count"])
 
         self.assertGreaterEqual(len(set(topics)), 4, f"Expected diverse topics, got: {topics}")
-        self.assertIn("follow_up", kinds)
+        self.assertNotIn("follow_up", kinds, "No mandatory probe for clear answers")
         self.assertIn("new_topic", kinds)
         self.assertLessEqual(max(followups_seen), 2)
         self.assertEqual(len(seen_questions), len(set(seen_questions)))
@@ -160,12 +160,46 @@ class SemiAdaptiveUnitTests(IsolatedAsyncioTestCase):
         self.assertEqual(result["evaluation"]["correctness"], 85)
         self.assertFalse(result["evaluation"].get("estimated", False))
 
+    async def test_selective_probes_preserve_grades_and_respect_spacing(self):
+        response = {
+            "answer_analysis": dict(relevance=90, technical_accuracy=82, completeness=51, clarity=85),
+            "candidate_behavior": "vague",
+            "missing_concepts": ["selection criteria"],
+            "next_question": "Which requirement led you to choose Redis?",
+            "question_kind": "follow_up", "switch_topic": False,
+        }
+        async def turn(answer, history, **changes):
+            with patch("app.ai.interview_engine.call_llm_json", return_value={**response, **changes}):
+                return await process_candidate_answer_and_next_question(
+                    "Why did you select this cache?", answer, "Developer", "Technical",
+                    "Caching", 1, history, {}, followup_count=0,
+                )
+
+        partial = "I chose Redis."
+        allowed = await turn(partial, [])
+        self.assertEqual(allowed["question_kind"], "follow_up")
+        self.assertEqual(allowed["max_followups_for_topic"], 1)
+        for answer in ("I don't know.", "skip", "জানি না"):
+            self.assertEqual((await turn(answer, []))["question_kind"], "new_topic")
+        strong = await turn("We needed low latency and shared state.", [],
+                            candidate_behavior="strong", answer_analysis={**response["answer_analysis"], "completeness": 95})
+        self.assertEqual(strong["question_kind"], "new_topic")
+        self.assertNotEqual(strong["next_question"], response["next_question"])
+        self.assertEqual(strong["evaluation"]["correctness"], 82)
+        self.assertEqual((await turn(partial, [], missing_concepts=[]))["question_kind"], "new_topic")
+        recent = [{"question_kind": "follow_up"}]
+        for _ in range(3):
+            blocked = await turn(partial, recent)
+            self.assertEqual(blocked["question_kind"], "new_topic")
+            recent.append({"question_kind": "new_topic"})
+        self.assertEqual((await turn(partial, recent))["question_kind"], "follow_up")
+
     async def test_weak_answer_gets_one_clarification_then_switches(self):
         with patch("app.ai.interview_engine.call_llm_json", return_value=None):
             # First weak answer on main question (followup_count=0) -> 1 clarification allowed
             first = await process_candidate_answer_and_next_question(
-                prev_question="What is Hashing?",
-                candidate_answer="I don't know.",
+                prev_question="Why did you choose hashing?",
+                candidate_answer="I chose hashing.",
                 role="Software Engineer",
                 interview_type="Technical",
                 current_topic="Hashing",
@@ -187,7 +221,7 @@ class SemiAdaptiveUnitTests(IsolatedAsyncioTestCase):
                 interview_type="Technical",
                 current_topic="Hashing",
                 turns_on_topic=2,
-                conversation_history=[{"question": "What is Hashing?", "answer": "I don't know."}],
+                conversation_history=[{"question": "Why did you choose hashing?", "answer": "I chose hashing."}],
                 resume_context={},
                 followup_count=1,
                 max_followups_for_topic=2,

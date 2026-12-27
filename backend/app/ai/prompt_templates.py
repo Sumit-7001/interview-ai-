@@ -338,7 +338,7 @@ def counter_question_analysis_prompt(
     company_domain: Optional[str] = None,
     next_format: str = "Technical",
     current_format: str = "Technical",
-    next_mode: str = "follow_up",
+    next_mode: str = "adaptive",
     followup_count: int = 0,
     max_followups: int = 2,
     candidate_next_topic: Optional[str] = None,
@@ -351,7 +351,7 @@ def counter_question_analysis_prompt(
     """
     Semi-adaptive interview intelligence prompt with semantic competency tracking.
     Evaluates the candidate's answer strictly, then either:
-      - next_mode == "follow_up": asks 1 targeted follow-up / clarification (capped at max 2 per topic).
+      - next_mode == "adaptive": prefer a new topic unless a concrete gap needs clarification.
       - next_mode == "new_topic": independently switches to a completely new syllabus topic /
         competency using varied question styles (never rephrasing an already-tested skill).
     """
@@ -396,52 +396,27 @@ Evaluate the previous {current_format} answer for specificity, consistency, and 
 Then start the Technical round with ONE independent question about "{suggested_topic}" needed for {role}.
 Style: {style_desc}.
 Do NOT assume a personal answer included technical claims. Set "switch_topic": true, "question_kind": "new_topic", and "competency": "{suggested_topic}"."""
-    elif next_format in ("HR", "Behavioral"):
-        focus = "motivation, career goals, and workplace values" if next_format == "HR" else "a specific situation, the candidate's actions, and the outcome"
-        if next_mode == "new_topic":
-            mode_instructions = f"""NEXT QUESTION MODE: NEW_TOPIC ({next_format} — MANDATORY COMPETENCY SWITCH)
-Evaluate the previous answer on its own terms (use specificity and consistency for technical_accuracy).
-1. Move to the NEW unexplored competency: "{suggested_topic}" ({focus}).
-2. STRICT SEMANTIC RULE: A question with different wording that tests the SAME underlying competency
-   (for example: disagreements vs conflicts vs differing opinions vs open-communication feedback)
-   counts as a REPEATED topic and is STRICTLY FORBIDDEN!
-3. Choose a completely distinct angle from every competency listed under ALREADY COVERED COMPETENCIES / TOPICS.
-4. Avoid coding questions. Set "switch_topic": true, "question_kind": "new_topic", "current_topic": "{suggested_topic}", and "competency": "{suggested_topic}"."""
-        else:
-            mode_instructions = f"""NEXT QUESTION MODE: FOLLOW_UP ({followup_count + 1} of max {max_followups} on "{current_topic}")
-Evaluate the previous answer on its own terms (use specificity and consistency for technical_accuracy).
-Ask ONE concise {next_format} follow-up probing a specific detail, action, or outcome from the candidate's latest answer on "{current_topic}".
-Do NOT merely rephrase the previous question with different words.
-Avoid coding questions. Set "switch_topic": false, "question_kind": "follow_up", and "competency": "{current_topic}"."""
-    elif next_mode == "new_topic":
-        mode_instructions = f"""NEXT QUESTION MODE: NEW_TOPIC (MANDATORY TOPIC & CONCEPT SWITCH)
-The follow-up limit ({followup_count}/{max_followups}) for "{current_topic}" has been reached.
-1. Evaluate the candidate's latest answer fairly and accurately (relevance, technical_accuracy, clarity, completeness).
-2. DO NOT ask another follow-up about "{current_topic}" or the candidate's previous answer!
-3. STRICT SEMANTIC RULE: Do NOT rephrase or ask about the same underlying technical concept with different wording.
-4. DO NOT say "You mentioned..." or continue the previous question thread.
-5. Generate ONE completely independent new-topic question for a {role} ({current_difficulty} difficulty).
-6. Target topic / concept: "{suggested_topic}" (must be DIFFERENT from every topic listed under ALREADY COVERED COMPETENCIES / TOPICS).
-7. Question style: {style_desc}.
-8. Output: set "switch_topic": true, "question_kind": "new_topic", "question_type": "new_topic", "question_style": "{style_key}", "current_topic": "{suggested_topic}", and "competency": "{suggested_topic}"."""
     else:
-        mode_instructions = f"""NEXT QUESTION MODE: FOLLOW_UP ({followup_count + 1} of max {max_followups} allowed on "{current_topic}")
-You are allowed to ask ONE relevant follow-up on "{current_topic}" (strictly capped at {max_followups} total follow-ups):
-1. Carefully inspect the candidate's latest answer.
-2. If the answer is STRONG or SATISFACTORY:
-   - Ask ONE concise deeper follow-up drilling into a specific technical choice, trade-off, edge case, or complexity they mentioned.
-   - If the answer already completely covered the topic and a follow-up adds no value, you MAY switch to "{suggested_topic}" by setting "switch_topic": true, "question_kind": "new_topic", and "competency": "{suggested_topic}".
-3. If the answer is INCORRECT, VAGUE, INCOMPLETE, or "I don't know":
-   - Ask ONE gentle clarification or simpler conceptual follow-up so the candidate can demonstrate understanding before moving on to a new topic.
-4. STRICTLY FORBIDDEN:
-   - Do NOT merely rephrase the previous question with different wording.
-   - Do NOT ask generic reset questions like "What does your project do?" or "Tell me about yourself".
-5. Output: set "switch_topic": false (unless intentionally switching early to "{suggested_topic}"), "question_kind": "follow_up" (or "new_topic" if switching), "question_style": "follow_up" | "clarification" | "deep_dive", and "competency": "{current_topic}" (or "{suggested_topic}" if switching)."""
+        mode_instructions = f"""NEXT QUESTION MODE: NEW_TOPIC by default.
+Evaluate the latest answer fairly. Ask ONE standalone {next_format} question about "{suggested_topic}".
+Choose a fresh competency, independent of the previous answer. Avoid rephrasing a covered question.
+Style: {style_desc}. Set switch_topic=true, question_kind and question_type="new_topic".
+A good answer can be brief. Do not probe merely because the candidate mentioned a technology."""
+        if next_format in ("HR", "Behavioral"):
+            mode_instructions += "\nUse specificity and consistency for technical_accuracy. Avoid coding questions."
+        if next_mode == "adaptive":
+            mode_instructions += f"""
+Exception: ONLY if a relevant answer leaves an important part of the original question unresolved,
+name that specific gap in missing_concepts and ask one short clarification about it.
+In that case set switch_topic=false, question_kind="follow_up", question_style and question_type="clarification",
+current_topic="{current_topic}" and keep the same competency. Never prompt again after a refusal or skip."""
+        else:
+            mode_instructions += "\nMandatory switch. No clarification or continuation of the previous answer."
 
-    default_switch = "true" if next_mode == "new_topic" else "false"
-    default_kind = "new_topic" if next_mode == "new_topic" else "follow_up"
-    default_topic = suggested_topic if next_mode == "new_topic" else current_topic
-    default_style = style_key if next_mode == "new_topic" else "follow_up"
+    default_switch = "true"
+    default_kind = "new_topic"
+    default_topic = suggested_topic
+    default_style = style_key
 
     return f"""/nothink
 You are a realistic, balanced technical interviewer interviewing a candidate for the {role} position.
@@ -486,7 +461,7 @@ Output ONLY valid JSON in this exact structure, with no markdown fences:
   }},
   "candidate_behavior": "strong" | "satisfactory" | "weak" | "vague" | "dont_know",
   "detected_topics": ["topic or technology 1", "topic or technology 2"],
-  "missing_concepts": ["concept to explore further"],
+  "missing_concepts": ["specific missing detail, or use an empty array if none"],
   "feedback": "1-2 sentence spoken interviewer feedback acknowledging what the candidate just said.",
   "next_question": "Your single concise next question",
   "question_type": "counter_question" | "deep_dive" | "clarification" | "new_topic" | "follow_up",
