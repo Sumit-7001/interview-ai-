@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { AuthContext } from './AuthContext';
 import { claimBookmarks } from '../data/bookmarks';
-import API from '../services/api';
+import API, { readPage } from '../services/api';
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  const [attempt, setAttempt] = useState(0);
   const [offline, setOffline] = useState(false);
   const [expired, setExpired] = useState(false);
 
@@ -21,44 +22,43 @@ export const AuthProvider = ({ children }) => {
     };
     window.addEventListener('session-expired', expire);
     window.addEventListener('storage', sync);
-    let mounted = true;
+    const controller = new AbortController();
     const initAuth = async () => {
       const token = localStorage.getItem('token');
       if (!token) {
-        if (mounted) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
         return;
       }
       try {
-        const res = await API.get('/api/auth/me', { timeout: 6000 });
-        if (mounted && token === localStorage.getItem('token')) setUser(res.data);
+        const profile = await readPage('/api/auth/me', controller.signal);
+        if (!controller.signal.aborted && token === localStorage.getItem('token')) setUser(profile);
       } catch (err) {
-        if (mounted && err.response?.status !== 401) setOffline(true);
+        if (!controller.signal.aborted && err.response?.status !== 401) setOffline(true);
       } finally {
-        if (mounted) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     initAuth();
     return () => {
-      mounted = false;
+      controller.abort();
       window.removeEventListener('session-expired', expire);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [attempt]);
 
   const login = async (email, password) => {
     setError(null);
     try {
-      const res = await API.post('/api/auth/login', { email, password });
-      const { access_token } = res.data;
+      const res = await API.post('/api/auth/login', { email, password }, { timeout: 18000 });
+      const { access_token, user: profile } = res.data;
+      if (!access_token || !profile?.id) throw new Error('Invalid login response');
       localStorage.setItem('token', access_token);
-      
-      const userRes = await API.get('/api/auth/me');
-      claimBookmarks(userRes.data.id);
+      claimBookmarks(profile.id);
       setExpired(false);
-      setUser(userRes.data);
-      return userRes.data;
+      setUser(profile);
+      return profile;
     } catch (err) {
-      const msg = err.response?.data?.detail || "Login failed. Please check your credentials.";
+      const msg = err.response?.data?.detail || "Could not reach the sign-in service. Please try again.";
       setError(msg);
       throw new Error(msg);
     }
@@ -99,7 +99,7 @@ export const AuthProvider = ({ children }) => {
       <section role="alert" className="glass-card p-8 text-center">
         <h1 className="text-xl font-bold">Unable to check your session</h1>
         <p className="my-4">Check your connection and try again.</p>
-        <button className="action action-blue" onClick={() => window.location.reload()}>Retry</button>
+        <button className="action action-blue" onClick={() => { setLoading(true); setOffline(false); setAttempt(n => n + 1); }}>Retry</button>
         <button className="ml-5 underline" onClick={logout}>Sign out</button>
       </section>
     </main>

@@ -70,7 +70,12 @@ async def login(credentials: UserLogin):
         data={"sub": user["email"], "user_id": str(user["_id"]), "version": user.get("token_version", 0)}
     )
     await db["login_events"].insert_one({"user_id": user["_id"], "at": datetime.utcnow()})
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {
+        "access_token": access_token, "token_type": "bearer",
+        "user": UserOut(id=str(user["_id"]), email=user["email"],
+                        first_name=user["first_name"], last_name=user["last_name"],
+                        created_at=user.get("created_at")),
+    }
 
 @router.post("/login-swagger", response_model=Token, include_in_schema=False)
 async def login_swagger(form_data: OAuth2PasswordRequestForm = Depends()):

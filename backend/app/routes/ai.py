@@ -19,7 +19,6 @@ from pydantic import BaseModel
 from app.ai.hf_client import hf_client
 from app.ai.question_generator import generate_questions
 from app.config import settings
-from app.services.cv_service import CV_LIBS_AVAILABLE, MODEL_PATH
 from app.services.auth_service import get_current_user
 
 router = APIRouter(prefix="/api/ai", tags=["AI Services"])
@@ -36,6 +35,7 @@ async def ai_health_check():
     Returns status labels: 'available' | 'loading' | 'unavailable' | 'mock'
     Never exposes tokens, model internal details, or stack traces.
     """
+    from app.services.cv_service import CV_LIBS_AVAILABLE, MODEL_PATH
     has_groq = bool(settings.GROQ_API_KEY and settings.GROQ_API_KEY.strip())
     has_token = bool(settings.HF_TOKEN and settings.HF_TOKEN.strip())
     mock_mode = settings.AI_MOCK_MODE

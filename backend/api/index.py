@@ -7,7 +7,7 @@ from app.database import get_database
 
 @app.middleware("http")
 async def require_cloud_configuration(request, call_next):
-    if request.url.path.startswith(("/api/auth", "/api/interviews", "/api/resume", "/api/reports", "/api/emotion")):
+    if request.url.path.startswith(("/api/auth", "/api/dashboard", "/api/history", "/api/activity", "/api/interviews", "/api/resume", "/api/reports", "/api/emotion")):
         if not os.getenv("MONGODB_URL") or not os.getenv("SECRET_KEY"):
             return JSONResponse({"detail": "Account services are awaiting cloud database configuration."}, status_code=503)
     return await call_next(request)

@@ -27,3 +27,15 @@ test('include leap day', () => {
   assert.equal(days.length, 366);
   assert.equal(days[0].date.getMonth(), 2);
 });
+test('summary timestamps keep practice counts and fallback dates without transcripts', () => {
+  const sessions = [
+    {answer_times: [yesterday, today, today], status: 'completed', completed_at: today},
+    {answer_times: [null], created_at: today},
+    {answer_times: [], created_at: today},
+  ];
+  const days = activityYear(today, sessions, []);
+  assert.equal(days.at(-2).practice, 1);
+  assert.equal(days.at(-1).interviews, 1);
+  assert.equal(days.at(-1).practice, 1);
+  assert.equal(activityYear(today, null, []).at(-1).count, 0);
+});

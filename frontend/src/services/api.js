@@ -42,4 +42,16 @@ API.interceptors.response.use(
   }
 );
 
+// Retry only safe reads, never a sign-in, registration or answer submission.
+export async function readPage(url, signal) {
+  const options = { signal, timeout: 12000 };
+  try {
+    return (await API.get(url, options)).data;
+  } catch (error) {
+    if (signal.aborted || !(['ECONNABORTED', 'ERR_NETWORK', 'ETIMEDOUT'].includes(error.code)
+        || [502, 503, 504].includes(error.response?.status))) throw error;
+    return (await API.get(url, options)).data;
+  }
+}
+
 export default API;

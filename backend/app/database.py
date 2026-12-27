@@ -14,7 +14,10 @@ def get_database():
     return db_instance.db
 
 def connect_db():
-    db_instance.client = AsyncIOMotorClient(settings.MONGODB_URL)
+    db_instance.client = AsyncIOMotorClient(
+        settings.MONGODB_URL, serverSelectionTimeoutMS=6000, connectTimeoutMS=5000,
+        maxIdleTimeMS=60000, tz_aware=False,
+    )
     db_instance.db = db_instance.client[settings.DATABASE_NAME]
 
 

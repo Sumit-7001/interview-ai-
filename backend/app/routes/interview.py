@@ -15,7 +15,6 @@ from app.database import get_database
 from app.config import settings
 from app.schemas.interview import InterviewCreate, InterviewOut, EmotionRequest, EmotionResponse
 from app.services.auth_service import get_current_user
-from app.ai.emotion_service import analyze_emotion
 from app.ai.speech_service import transcribe_audio_hf
 from app.ai.interview_scorer import calculate_final_score
 from app.ai.resume_parser import get_or_create_resume_context
@@ -140,6 +139,53 @@ async def login_history(current_user: dict = Depends(get_current_user)):
         "at": {"$gte": datetime.utcnow() - timedelta(days=367)},
     }, {"at": 1})
     return [event["at"].replace(tzinfo=timezone.utc) async for event in cursor]
+
+
+def _utc(value):
+    return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
+@router.get("/api/history")
+async def history_summary(current_user: dict = Depends(get_current_user)):
+    # Reports, transcripts and per-question analysis stay on the individual session route.
+    projection = dict.fromkeys((
+        "role", "experience_level", "interview_type", "company_domain", "status",
+        "created_at", "completed_at", "overall_score", "scores_breakdown",
+        "questions.answer_text", "questions.answered_at",
+    ), 1)
+    cursor = get_database()["interviews"].find(
+        {"user_id": ObjectId(current_user["id"])}, projection
+    ).sort("created_at", -1)
+    sessions = []
+    async for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        doc["created_at"] = _utc(doc.get("created_at"))
+        doc["completed_at"] = _utc(doc.get("completed_at"))
+        doc["answer_times"] = [
+            _utc(q.get("answered_at")) for q in doc.pop("questions", [])
+            if (q.get("answer_text") or "").strip()
+        ]
+        sessions.append(doc)
+    return sessions
+
+
+@router.get("/api/dashboard")
+async def dashboard_summary(current_user: dict = Depends(get_current_user)):
+    resume_query = get_database()["resumes"].find_one(
+        {"user_id": ObjectId(current_user["id"])}, {"_id": 0, "ats_score": 1}
+    )
+    sessions, resume, logins = await asyncio.gather(
+        history_summary(current_user), resume_query, login_history(current_user),
+        return_exceptions=True,
+    )
+    if isinstance(sessions, Exception):
+        raise sessions
+    return {
+        "interviews": sessions,
+        "resume": None if isinstance(resume, Exception) else resume,
+        "logins": None if isinstance(logins, Exception) else logins,
+        "failed": isinstance(resume, Exception) or isinstance(logins, Exception),
+    }
 
 
 @router.get("/api/interviews", response_model=List[InterviewOut])
@@ -476,6 +522,7 @@ async def analyze_frame(
 ):
     """Real-time endpoint called periodically during interview to detect facial expression signals."""
     try:
+        from app.ai.emotion_service import analyze_emotion
         dominant, probs, eyes_detected, eye_contact_score, face_detected = await analyze_emotion(payload.frame)
         return {
             "dominant_emotion": dominant,

@@ -14,12 +14,12 @@ export function activityYear(today, interviews, logins) {
     if (day) day.logins++;
   }
   for (const session of interviews || []) {
-    const answers = session.questions.filter(q => q.answer_text?.trim());
+    const answers = session.answer_times ?? session.questions.filter(q => q.answer_text?.trim()).map(q => q.answered_at);
     if (!answers.length) continue;
     const finished = session.status === 'completed';
     const fallback = (finished && session.completed_at) || session.created_at;
-    const active = new Set(answers.map(q => lookup(q.answered_at || fallback)));
-    const completion = finished && lookup(session.completed_at || answers.at(-1).answered_at || fallback);
+    const active = new Set(answers.map(time => lookup(time || fallback)));
+    const completion = finished && lookup(session.completed_at || answers.at(-1) || fallback);
     if (completion) active.add(completion);
     for (const day of active) {
       if (day) day[day === completion ? 'interviews' : 'practice']++;

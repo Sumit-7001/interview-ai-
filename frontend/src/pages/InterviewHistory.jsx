@@ -4,12 +4,13 @@ import { Search, ArrowUpDown, ArrowRight, Trash2, Plus, CheckCircle2, TrendingUp
 import './InterviewHistory.css';
 import Sidebar from '../components/Sidebar';
 import { useAlert } from '../context/AlertContext';
-import API from '../services/api';
+import API, { readPage } from '../services/api';
 
 const InterviewHistory = () => {
   const { toast, confirm } = useAlert();
   const [interviews, setInterviews] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // all | completed | active
@@ -19,8 +20,9 @@ const InterviewHistory = () => {
     const controller = new AbortController();
     const fetchHistory = async () => {
       try {
-        const res = await API.get('/api/interviews', { signal: controller.signal });
-        if (!controller.signal.aborted) setInterviews(res.data);
+        const sessions = await readPage('/api/history', controller.signal);
+        if (!Array.isArray(sessions)) throw new Error('Invalid history response');
+        if (!controller.signal.aborted) setInterviews(sessions);
       } catch {
         if (!controller.signal.aborted) setLoadError(true);
       } finally {
@@ -29,7 +31,7 @@ const InterviewHistory = () => {
     };
     fetchHistory();
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   const handleDelete = async (id, e) => {
     e.preventDefault();
@@ -84,7 +86,7 @@ const InterviewHistory = () => {
   if (loadError) return (
     <main className="min-h-screen grid place-content-center gap-4 bg-cream">
       <p role="alert">Couldn’t load interview history.</p>
-      <button className="action action-blue" onClick={() => window.location.reload()}>Retry</button>
+      <button className="action action-blue" onClick={() => { setLoading(true); setLoadError(false); setAttempt(n => n + 1); }}>Retry</button>
       <Link to="/dashboard">Back to dashboard</Link>
     </main>
   );
@@ -176,7 +178,7 @@ function Session({ item, onDelete }) {
   const done = item.status === 'completed';
   const Icon = formats[item.interview_type] || Layers;
   const start = item.created_at && new Date(item.created_at);
-  const answered = item.questions?.filter(q => q.answer_text?.trim()).length || 0;
+  const answered = item.answer_times.length;
   const score = Number.isFinite(item.overall_score) ? Math.round(item.overall_score) : null;
   return <li className="ih-row">
     <div className="ih-role">

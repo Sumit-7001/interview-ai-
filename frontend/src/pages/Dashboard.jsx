@@ -9,7 +9,7 @@ import { Analytics, Performance, RecentInterviews, WeeklyGoal } from '../compone
 import { PracticeLibrary, QuickPractice, PracticeOptions } from '../components/PracticeLibrary';
 import { practiceScene } from '../lib/practiceScene';
 import { practiceSetup } from '../lib/practiceSearch';
-import API from '../services/api';
+import { readPage } from '../services/api';
 import './Dashboard.css';
 
 export default function Dashboard() {
@@ -18,27 +18,24 @@ export default function Dashboard() {
   const [params, setParams] = useSearchParams();
   const analytics = params.get('view') === 'analytics';
   const [data, setData] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   const layout = useRef(null);
   const [library, setLibrary] = useState(null);
   const [today, setToday] = useState(() => new Date());
 
   useEffect(() => {
     const controller = new AbortController();
-    const options = { signal: controller.signal, timeout: 10000 };
-    Promise.allSettled([API.get('/api/interviews', options), API.get('/api/resume', options), API.get('/api/activity/logins', options)])
-      .then(([history, cv, logins]) => {
+    readPage('/api/dashboard', controller.signal)
+      .then(summary => {
         if (controller.signal.aborted) return;
-        const validHistory = Array.isArray(history.value?.data);
-        setData({
-          logins: logins.value?.data,
-          historyAvailable: validHistory,
-          interviews: validHistory ? history.value.data : [],
-          resume: cv.value?.data || null,
-          failed: !validHistory || (cv.status === 'rejected' && cv.reason.response?.status !== 404),
-        });
+        if (!Array.isArray(summary?.interviews)) throw new Error('Invalid dashboard response');
+        setData({ ...summary, historyAvailable: true });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setData({ interviews: [], failed: true });
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -140,7 +137,7 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {failed && <p className="dash-error" role="alert">Some data couldn’t load. <button onClick={() => navigate(0)}>Retry</button></p>}
+        {failed && <p className="dash-error" role="alert">Some data couldn’t load. <button onClick={() => { setData(null); setAttempt(n => n + 1); }}>Retry</button></p>}
 
         <div className="dash-layout" ref={layout}>
           {analytics ? (
