@@ -26,27 +26,6 @@
 .live-log .live-note { padding: 14px; border-radius: 12px; margin: 14px 0; background: var(--active); color: var(--ink); }
 .live-loading { display: grid; align-content: center; justify-items: center; text-align: center; gap: 18px; }
 .live-status { color: var(--accent); font-weight: 560; margin-bottom: 14px; }
-.voice-settings { margin: auto; width: min(92vw,415px); color: var(--ink); padding: 0;
-  max-height: calc(100dvh - 32px); overflow: hidden;
-}
-.voice-settings[open] { display:flex; flex-direction:column }
-.voice-settings header,.voice-settings footer {
-  flex:none; padding:12px 20px; border-color:var(--line);
-}
-.voice-settings header { border-bottom:1px solid var(--line) }
-.voice-fields { overflow-y:auto; overscroll-behavior:contain; padding:0 20px; scrollbar-width:thin }
-.voice-settings footer { flex-wrap:wrap; border-top:1px solid var(--line) }
-.voice-settings footer button { min-height:44px; padding:0 12px; border-radius:12px; font-size:14px }
-.voice-settings footer .action { width:auto; padding:0 16px; white-space:nowrap; color:white }
-@media(max-width:380px), (max-height:520px) {
-  .voice-settings header,.voice-settings footer { padding:6px 12px }
-  .voice-fields { padding:0 12px }
-  .voice-settings footer .action { padding:0 10px }
- }
-.voice-settings::backdrop { background: #10191777; backdrop-filter:blur(8px); }
-.voice-settings label { display: grid; grid-template-columns:minmax(0,1fr); gap: 8px; margin: 18px 0; font-size: 14px; font-weight: 550; }
-.voice-settings select { padding: 10px; }
-.voice-settings input { width: 100%; accent-color: var(--accent); }
 .live-record .live-transcript { font-size: 17px; color: var(--ink); width: 100%; line-height: 1.55; max-height: 155px; }
 .live-record .turn-status { color: var(--accent); font-weight: 550; }
 .turn-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
@@ -208,12 +187,12 @@
 .live-question > header { padding-bottom:12px; border-bottom:1px solid var(--line) }
 .live-question .live-voice > button { border-radius:50%; border:1px solid var(--line) }
 .live-question .live-voice > button[aria-pressed=true] { color:var(--highlight); background:var(--wash); border-color:transparent }
-.live-question header { flex-wrap:wrap; justify-content:flex-start; color:var(--accent) }
+.live-question > header { flex-wrap:wrap; justify-content:flex-start; color:var(--accent) }
 .live-question strong { font-weight:650; color:var(--highlight) }
 .live-level[data-level=easy] { color:var(--success); background:color-mix(in srgb,var(--success) 12%,transparent) }
 .live-voice > button:first-child { margin-left:auto }
 .live-voice > button[aria-pressed=true] { color:var(--accent) }
-.live-voice span { width:100%; color:var(--muted); font-size:12px }
+.live-voice > span { width:100%; color:var(--muted); font-size:12px }
 .live-topic { margin-top:16px; font-size:13px }
 .live-prompt h2 { margin-top:8px; font-size:clamp(21px,1.65vw,25px); font-weight:580; line-height:1.42; letter-spacing:-.03em; text-wrap:pretty }
 .live-prompt code { color:var(--highlight); padding:1px 5px; background:var(--wash); border-radius:6px; font-size:.88em }
@@ -297,10 +276,75 @@
 }
 
 .live-shell .live-top { background:var(--card); backdrop-filter:blur(16px) }
-.live-shell .voice-settings { background-color:color-mix(in srgb,var(--base) 74%,transparent) }
+
 .voice-settings option,.voice-settings optgroup { background:var(--base); color:var(--ink) }
 .live-shell[data-theme=dark] .live-stage p { text-shadow:0 1px 5px #0008 }
 @media (prefers-reduced-transparency:reduce) {
   .live-shell[data-theme] { --card:var(--base); --control:var(--active) }
   .live-shell[data-theme]::before { display:none }
+}
+
+/* Voice preferences */
+.voice-settings {
+  --gutter: clamp(14px,5vw,24px);
+  margin:auto; padding:0; width:min(92vw,430px); max-height:calc(100dvh - 28px);
+  overflow:hidden; color:var(--ink); text-align:left;
+  background:linear-gradient(155deg,var(--wash),transparent 33%),color-mix(in srgb,var(--paper) 96%,transparent);
+  box-shadow:inset 0 1px var(--shine),0 22px 80px #0b1c3538;
+}
+.voice-settings::backdrop { background:#10243b5c; backdrop-filter:blur(8px) }
+.voice-settings[open] { display:flex; flex-direction:column }
+.voice-settings header,.voice-settings footer { flex:none; padding:16px var(--gutter); gap:12px }
+.voice-settings header { border-bottom:1px solid var(--line) }
+.voice-settings header button { margin-left:auto; background:var(--tint); border-radius:50% }
+.voice-settings .voice-mark { padding:8px; border-radius:12px; color:var(--highlight); background:var(--wash) }
+.voice-fields {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:18px; overflow-y:auto;
+  overscroll-behavior:contain; padding:20px var(--gutter); scrollbar-width:thin;
+  font-size:14px; font-weight:600; line-height:1.4;
+}
+.voice-fields small { display:block; margin-top:6px; color:var(--muted); font-weight:450; font-size:13px }
+.voice-providers {
+  margin-top:8px; display:grid; grid-template-columns:1fr 1fr; padding:4px;
+  border-radius:14px; background:var(--tint); gap:4px;
+}
+.voice-providers label {
+  display:flex; align-items:center; justify-content:center; gap:7px; position:relative;
+  min-height:38px; border-radius:10px; color:var(--muted); font-size:13px;
+}
+.voice-providers input { position:absolute; inset:0; width:100%; height:100%; cursor:pointer; opacity:0 }
+.voice-providers label:has(:checked) { background:var(--base); color:var(--highlight); box-shadow:0 1px 5px #11274524,inset 0 0 0 1px var(--edge) }
+.voice-providers label:has(:focus-visible) { outline:2px solid var(--highlight) }
+.voice-providers label:has(:disabled) { opacity:.55 }
+.voice-providers input:disabled { cursor:not-allowed }
+.voice-select { position:relative }
+.voice-select svg { position:absolute; bottom:14px; left:14px; color:var(--muted); pointer-events:none }
+.voice-select svg + svg { left:auto; right:14px }
+.voice-select select {
+  appearance:none; margin-top:8px; height:46px; padding:0 40px; cursor:pointer; text-overflow:ellipsis;
+  background:var(--control); color:var(--ink); font-weight:500;
+}
+.voice-select select:hover { border-color:var(--highlight) }
+.voice-range { display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px }
+.voice-range output { padding:4px 9px; border-radius:8px; background:var(--wash); color:var(--highlight); font-size:13px; font-variant-numeric:tabular-nums }
+.voice-range input {
+  grid-column:1/-1; width:100%; height:24px; cursor:pointer; appearance:none; accent-color:var(--highlight);
+  background:linear-gradient(to right,var(--highlight) var(--filled),var(--line) var(--filled)) center/100% 5px no-repeat;
+}
+.voice-range input::-webkit-slider-thumb {
+  appearance:none; width:18px; height:18px; border-radius:50%; background:var(--highlight);
+  border:3px solid var(--base); box-shadow:0 1px 5px #18367c55;
+}
+.voice-settings footer { border-top:1px solid var(--line); flex-wrap:wrap }
+.voice-settings footer button { min-height:44px; padding:0 10px; font-size:14px; font-weight:600; border-radius:13px; color:var(--muted) }
+.voice-settings footer .voice-preview {
+  background:linear-gradient(#3465fa,#214ce2); color:white; box-shadow:0 4px 12px #2454dc30;
+  padding:0 18px; margin-left:auto;
+}
+.live-shell .voice-settings .voice-preview:enabled:hover { background:#173fce; color:white }
+@media(max-width:380px), (max-height:520px) {
+  .voice-settings header,.voice-settings footer { padding-block:10px; gap:6px }
+  .voice-fields { padding-block:14px; gap:14px }
+  .voice-settings footer button { padding-inline:6px; font-size:13px }
+  .voice-settings footer .voice-preview { padding-inline:10px }
 }

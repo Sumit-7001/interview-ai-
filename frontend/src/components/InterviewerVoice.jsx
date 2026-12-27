@@ -1,7 +1,19 @@
 import API from '../services/api';
 import { useImperativeHandle, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { RotateCcw, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { AudioLines, Captions, ChevronDown, Monitor, Play, RotateCcw, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { getSoftGeminiVoice, speakText, stopSpeech } from '../lib/interviewAudio';
+
+function VoiceRange({ label, value, onChange, unit = '' }) {
+  return (
+    <label className="voice-range">
+      {label}<output>{value.toFixed(2)}{unit}</output>
+      <input type="range" min=".6" max="1.5" step=".01" value={value}
+        aria-label={label} aria-valuetext={value.toFixed(2) + unit}
+        style={{ '--filled': ((value - .6) / .9 * 100) + '%' }}
+        onChange={event => onChange(Number(event.target.value))}/>
+    </label>
+  );
+}
 
 export default function InterviewerVoice({ ref, playback, voiceUrl, question, disabled, quiet, conversation, speaking, onSpeaking, onFinished, onInterrupt }) {
   const cached = useRef(new Map());
@@ -194,19 +206,35 @@ export default function InterviewerVoice({ ref, playback, voiceUrl, question, di
       <button disabled={disabled} title="Voice settings" aria-label="Voice settings" onClick={() => { stop(); onInterrupt(); dialog.current.showModal(); }}><Settings2 size={18}/></button>
       {notice && <span role="status">{notice}</span>}
       <dialog className="voice-settings" ref={dialog} aria-label="Voice settings" onClose={stop}>
-        <header><h2>Voice settings</h2><button aria-label="Close settings" onClick={() => dialog.current.close()}><X size={19}/></button></header>
+        <header>
+          <AudioLines className="voice-mark" size={38} aria-hidden="true"/>
+          <h2>Voice settings</h2>
+          <button aria-label="Close settings" onClick={() => dialog.current.close()}><X size={18}/></button>
+        </header>
         <div className="voice-fields">
-        <label>Voice provider
-          <select value={cloud ? 'elevenlabs' : 'browser'} onChange={event => {
-            stop();
-            setProvider(event.target.value);
-            localStorage.setItem('interviewer-provider', event.target.value);
-          }}>
-            <option value="elevenlabs" disabled={!voiceUrl}>ElevenLabs{!voiceUrl && ' (not configured)'}</option>
-            <option value="browser">Browser voice</option>
-          </select>
-        </label>
-        {cloud && <label>ElevenLabs voice
+        <fieldset>
+          <legend>Voice provider</legend>
+          <div className="voice-providers">
+            {['elevenlabs', 'browser'].map(id => (
+              <label key={id}>
+                <input type="radio" name="voice-provider" value={id}
+                  checked={id === (cloud ? 'elevenlabs' : 'browser')}
+                  disabled={id === 'elevenlabs' && !voiceUrl}
+                  onChange={() => {
+                    stop();
+                    setNotice('');
+                    setProvider(id);
+                    localStorage.setItem('interviewer-provider', id);
+                  }}/>
+                {id === 'elevenlabs' ? <><AudioLines size={17}/>ElevenLabs</> : <><Monitor size={16}/>Browser</>}
+              </label>
+            ))}
+          </div>
+          {!voiceUrl && <small>ElevenLabs is unavailable for this question.</small>}
+        </fieldset>
+        <label className="voice-select">Interviewer voice
+          <Volume2 size={17}/><ChevronDown size={16}/>
+          {cloud ?
           <select value={speaker} onChange={event => selectSpeaker(event.target.value)}>
             <option value="default">Default · George</option>
             <optgroup label="Female">
@@ -216,14 +244,15 @@ export default function InterviewerVoice({ ref, playback, voiceUrl, question, di
               <option>Brian</option><option>Roger</option>
             </optgroup>
           </select>
-        </label>}
-        {!cloud && <label>Interviewer voice
+          :
           <select value={voice} onChange={e => save(e.target.value, rate, pitch)}>
             <option value="">Default voice</option>
             {voices.map((v, i) => <option key={i} value={v.name}>{v.name} ({v.lang})</option>)}
           </select>
-        </label>}
-        <label>Live caption language
+          }
+        </label>
+        <label className="voice-select">Live caption language
+          <Captions size={18}/><ChevronDown size={16}/>
           <select value={language} onChange={event => {
             setLanguage(event.target.value);
             localStorage.setItem('interview-language', event.target.value);
@@ -236,16 +265,17 @@ export default function InterviewerVoice({ ref, playback, voiceUrl, question, di
             <option value="hi-IN">हिन्दी</option>
           </select>
         </label>
-        <label>Speed · {rate.toFixed(2)}×
-          <input type="range" min=".6" max="1.5" step=".01" value={rate} onChange={e => save(voice, Number(e.target.value), pitch)}/>
-        </label>
-        {!cloud && <label>Pitch · {pitch.toFixed(2)}
-          <input type="range" min=".6" max="1.5" step=".01" value={pitch} onChange={e => save(voice, rate, Number(e.target.value))}/>
-        </label>}
+        <VoiceRange label="Speed" value={rate} unit="×" onChange={speed => save(voice, speed, pitch)}/>
+        {!cloud && <VoiceRange label="Pitch" value={pitch} onChange={tone => save(voice, rate, tone)}/>}
+        {notice && <small role="status">{notice}</small>}
         </div>
         <footer>
-          <button onClick={() => { selectSpeaker('default'); save(getSoftGeminiVoice(null, true)?.name || '', .92, 1); }}>Reset</button>
-          <button disabled={!question} className="action action-blue" onClick={() => play(true)}>Preview question</button>
+          <button onClick={() => { selectSpeaker('default'); save(getSoftGeminiVoice(null, true)?.name || '', .92, 1); }}>
+            <RotateCcw size={15}/>Reset
+          </button>
+          <button disabled={!question} className="voice-preview" onClick={() => speaking ? stop() : play(true)}>
+            {speaking ? <><Square size={13} fill="currentColor"/>Stop preview</> : <><Play size={14} fill="currentColor"/>Preview question</>}
+          </button>
         </footer>
       </dialog>
     </div>
