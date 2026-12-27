@@ -25,6 +25,8 @@ from app.ai.competency_tracker import (
 
 logger = logging.getLogger(__name__)
 
+MAX_FOLLOWUPS_PER_INTERVIEW = 3
+
 # ── Authentic TCS Data Analyst Question Bank ──────────────────────────────────
 # Extracted from AmbitionBox TCS Data Analyst Interview Guide
 TCS_DATA_ANALYST_QUESTIONS = [
@@ -618,11 +620,14 @@ async def process_candidate_answer_and_next_question(
         max_followups_for_topic=topic_budget,
         candidate_behavior="dont_know" if _is_obviously_dont_know(cleaned_answer) else None,
     )
-    # History excludes the current question. With a single probe per topic,
-    # excluding the previous three turns spaces probes at least five slots apart.
+    # History excludes the current question. The topic budget blocks a probe
+    # on a probe, and checking the previous turn leaves two main questions between them.
+    prior_kinds = [turn.get("question_kind") for turn in conversation_history if isinstance(turn, dict)]
     if _is_obviously_dont_know(cleaned_answer):
         pre_switch, switch_reason = True, "candidate_passed"
-    elif any(turn.get("question_kind") == "follow_up" for turn in conversation_history[-3:] if isinstance(turn, dict)):
+    elif prior_kinds.count("follow_up") >= MAX_FOLLOWUPS_PER_INTERVIEW:
+        pre_switch, switch_reason = True, "interview_followup_limit"
+    elif prior_kinds and prior_kinds[-1] == "follow_up":
         pre_switch, switch_reason = True, "recent_follow_up"
     if format_rotation:
         pre_switch = True

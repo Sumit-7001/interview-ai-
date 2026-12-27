@@ -168,11 +168,12 @@ class SemiAdaptiveUnitTests(IsolatedAsyncioTestCase):
             "next_question": "Which requirement led you to choose Redis?",
             "question_kind": "follow_up", "switch_topic": False,
         }
-        async def turn(answer, history, **changes):
+        async def turn(answer, history, followup_count=0, **changes):
             with patch("app.ai.interview_engine.call_llm_json", return_value={**response, **changes}):
                 return await process_candidate_answer_and_next_question(
                     "Why did you select this cache?", answer, "Developer", "Technical",
-                    "Caching", 1, history, {}, followup_count=0,
+                    "Caching", 1 + followup_count, history, {}, followup_count=followup_count,
+                    question_number=len(history) + 1,
                 )
 
         partial = "I chose Redis."
@@ -187,12 +188,22 @@ class SemiAdaptiveUnitTests(IsolatedAsyncioTestCase):
         self.assertNotEqual(strong["next_question"], response["next_question"])
         self.assertEqual(strong["evaluation"]["correctness"], 82)
         self.assertEqual((await turn(partial, [], missing_concepts=[]))["question_kind"], "new_topic")
-        recent = [{"question_kind": "follow_up"}]
-        for _ in range(3):
-            blocked = await turn(partial, recent)
-            self.assertEqual(blocked["question_kind"], "new_topic")
-            recent.append({"question_kind": "new_topic"})
-        self.assertEqual((await turn(partial, recent))["question_kind"], "follow_up")
+
+        # Even if every answer warrants a probe, leave two main questions between probes.
+        history = []
+        current_kind = "main_question"
+        for _ in range(9):
+            result = await turn(partial, history, followup_count=int(current_kind == "follow_up"))
+            history.append({"question_kind": current_kind})
+            current_kind = result["question_kind"]
+        kinds = [item["question_kind"] for item in history] + [current_kind]
+        self.assertEqual([i for i, kind in enumerate(kinds, 1) if kind == "follow_up"], [2, 5, 8])
+
+        # A resumed session may already contain three more closely spaced probes.
+        prior = [{"question_kind": "follow_up" if i in (2, 4, 6) else "new_topic"} for i in range(1, 9)]
+        blocked = await turn(partial, prior)
+        self.assertEqual(blocked["question_kind"], "new_topic")
+        self.assertEqual(blocked["switch_reason"], "interview_followup_limit")
 
     async def test_weak_answer_gets_one_clarification_then_switches(self):
         with patch("app.ai.interview_engine.call_llm_json", return_value=None):
