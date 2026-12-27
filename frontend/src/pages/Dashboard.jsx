@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarDays, Plus, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import PracticeActivity from '../components/PracticeActivity';
 import Sidebar from '../components/Sidebar';
-import { Analytics, Performance, RecentInterviews, ResumeSummary, WeeklyGoal } from '../components/DashboardCard';
+import { Analytics, Performance, RecentInterviews, WeeklyGoal } from '../components/DashboardCard';
 import { PracticeLibrary, QuickPractice, PracticeOptions } from '../components/PracticeLibrary';
 import API from '../services/api';
 import './Dashboard.css';
@@ -20,11 +21,13 @@ export default function Dashboard() {
   useEffect(() => {
     const controller = new AbortController();
     const options = { signal: controller.signal, timeout: 10000 };
-    Promise.allSettled([API.get('/api/interviews', options), API.get('/api/resume', options)])
-      .then(([history, cv]) => {
+    Promise.allSettled([API.get('/api/interviews', options), API.get('/api/resume', options), API.get('/api/activity/logins', options)])
+      .then(([history, cv, logins]) => {
         if (controller.signal.aborted) return;
         const validHistory = Array.isArray(history.value?.data);
         setData({
+          logins: logins.value?.data,
+          historyAvailable: validHistory,
           interviews: validHistory ? history.value.data : [],
           resume: cv.value?.data || null,
           failed: !validHistory || (cv.status === 'rejected' && cv.reason.response?.status !== 404),
@@ -124,10 +127,10 @@ export default function Dashboard() {
             </>
           )}
           <WeeklyGoal today={today} userId={user.id} completed={completed}/>
-          <Performance completed={completed} resume={resume} onAnalytics={() => showAnalytics(!analytics)} analytics={analytics}/>
           <div className="dash-secondary">
+            <PracticeActivity today={today} interviews={data.historyAvailable ? interviews : null} logins={data.logins}/>
+            <Performance completed={completed} resume={resume} onAnalytics={() => showAnalytics(!analytics)} analytics={analytics}/>
             <RecentInterviews interviews={interviews} onStart={start}/>
-            <ResumeSummary resume={resume}/>
           </div>
         </div>
       </main>

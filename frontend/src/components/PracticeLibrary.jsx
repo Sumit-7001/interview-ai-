@@ -22,10 +22,12 @@ export function QuickPractice({ open, select, resume }) {
       <div className="quick-grid">
         {quick.map(item => (
           <button key={item.id} data-format={item.id} onClick={() => select(item)}>
-            <strong>{item.title}</strong>
-            <small>{item.requiresResume && !resume ? 'Upload your resume' : item.desc}</small>
-            <span><ArrowRight size={17}/></span>
-            <i aria-hidden="true"/>
+            <span className="practice-glass">
+              <i aria-hidden="true"/>
+              <strong>{item.title}</strong>
+              <small>{item.requiresResume && !resume ? 'Upload your resume' : item.desc}</small>
+              <span className="practice-arrow" aria-hidden="true"><ArrowRight size={17}/></span>
+            </span>
           </button>
         ))}
       </div>

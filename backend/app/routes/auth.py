@@ -69,6 +69,7 @@ async def login(credentials: UserLogin):
     access_token = create_access_token(
         data={"sub": user["email"], "user_id": str(user["_id"]), "version": user.get("token_version", 0)}
     )
+    await db["login_events"].insert_one({"user_id": user["_id"], "at": datetime.utcnow()})
     return {"access_token": access_token, "token_type": "bearer"}
 
 @router.post("/login-swagger", response_model=Token, include_in_schema=False)

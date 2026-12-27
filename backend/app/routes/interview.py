@@ -3,7 +3,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
@@ -131,6 +131,16 @@ async def create_interview(
     created = await db["interviews"].find_one({"_id": result.inserted_id})
     created["id"] = str(created["_id"])
     return created
+
+@router.get("/api/activity/logins")
+async def login_history(current_user: dict = Depends(get_current_user)):
+    events = get_database()["login_events"]
+    cursor = events.find({
+        "user_id": ObjectId(current_user["id"]),
+        "at": {"$gte": datetime.utcnow() - timedelta(days=367)},
+    }, {"at": 1})
+    return [event["at"].replace(tzinfo=timezone.utc) async for event in cursor]
+
 
 @router.get("/api/interviews", response_model=List[InterviewOut])
 async def get_interviews_history(current_user: dict = Depends(get_current_user)):
@@ -304,6 +314,7 @@ async def _save_answer(db, interview, target_q, answer_text, audio_path, voice_m
     # Compare and save the whole turn once. A retry or a stale tab cannot
     # overwrite an answer or append a second follow-up to the same question.
     target_q.update(
+        answered_at=datetime.utcnow(),
         answer_text=answer_text, audio_path=audio_path, emotion_summary=emotion_summary,
         eye_contact_score=eye_contact_score, voice_metrics=voice_metrics, evaluation=evaluation,
     )

@@ -14,6 +14,12 @@ class QuestionOut(BaseModel):
     id: int
     question_text: str
     answer_text: Optional[str] = None
+    answered_at: Optional[datetime] = None
+
+    @field_serializer("answered_at")
+    def serialize_answer_time(self, value):
+        return value.replace(tzinfo=timezone.utc) if value and not value.tzinfo else value
+
     emotion_summary: Optional[Dict[str, float]] = None
     eye_contact_score: Optional[float] = None
     voice_metrics: Optional[Dict[str, Any]] = None
