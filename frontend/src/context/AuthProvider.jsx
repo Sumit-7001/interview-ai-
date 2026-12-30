@@ -77,6 +77,24 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const googleLogin = async (credential) => {
+    setError(null);
+    try {
+      const res = await API.post('/api/auth/google', { credential }, { timeout: 18000 });
+      const { access_token, user: profile } = res.data;
+      if (!access_token || !profile?.id) throw new Error('Invalid Google login response');
+      localStorage.setItem('token', access_token);
+      claimBookmarks(profile.id);
+      setExpired(false);
+      setUser(profile);
+      return profile;
+    } catch (err) {
+      const msg = err.response?.data?.detail || 'Google sign-in failed. Please try again.';
+      setError(msg);
+      throw new Error(msg);
+    }
+  };
+
   const logout = () => {
     localStorage.removeItem('token');
     setUser(null);
@@ -90,6 +108,7 @@ export const AuthProvider = ({ children }) => {
     error,
     login,
     register,
+    googleLogin,
     logout,
     isAuthenticated: !!user,
   };

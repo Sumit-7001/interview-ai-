@@ -2,6 +2,7 @@ import API from '../services/api';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AccountForm, { Field } from '../components/AccountForm';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import { useAuth } from '../context/AuthContext';
 import { useAlert } from '../context/AlertContext';
 
@@ -20,11 +21,26 @@ const LoginPage = () => {
     setCode('');
     setMode(next);
   };
-  const { login } = useAuth();
+  const { login, googleLogin } = useAuth();
   const { toast } = useAlert();
   const [searchParams] = useSearchParams();
 
   const isExpired = searchParams.get('expired') === 'true';
+
+  const handleGoogleCredential = async (credential) => {
+    setFormError('');
+    setIsSubmitting(true);
+    try {
+      await googleLogin(credential);
+      toast.success('Signed in with Google successfully. Welcome back!', 'Welcome Back');
+    } catch (err) {
+      const msg = err.message || 'Google sign-in failed. Please try again.';
+      setFormError(msg);
+      toast.error(msg, 'Google Sign-In Failed');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -59,7 +75,14 @@ const LoginPage = () => {
       heading={recovering ? 'Forgot password?' : resetting ? 'Reset password' : ''}
       description={recovering ? 'Enter your account email to request a reset code.' : resetting ? 'If this account exists, check your email for a code. It expires in 15 minutes.' : ''}
       submitText={recovering ? 'Send code' : resetting ? 'Update password' : ''}
-      error={formError || (mode === 'login' && isExpired && 'Your session has expired. Please log in again.')}>
+      error={formError || (mode === 'login' && isExpired && 'Your session has expired. Please log in again.')}
+      footer={mode === 'login' ? (
+        <GoogleSignInButton
+          disabled={isSubmitting}
+          onCredential={handleGoogleCredential}
+          onError={(msg) => setFormError(msg)}
+        />
+      ) : null}>
       <Field label="Email address" type="email" autoComplete="email" placeholder="name@example.com" value={email} onChange={setEmail} />
       {resetting && <Field label="Reset code" autoComplete="one-time-code" value={code} onChange={setCode} />}
       {!recovering && <Field key={mode} label={resetting ? 'New password' : 'Password'} type="password"

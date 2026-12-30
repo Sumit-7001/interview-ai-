@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     ELEVENLABS_API_KEY: str = ""
     ELEVENLABS_VOICE_ID: str = "JBFqnCBsd6RMkjVDRZzb"
 
+    # Google Sign-In (OAuth 2.0 Web Client ID from Google Cloud Console)
+    GOOGLE_CLIENT_ID: str = ""
+
     # Database
     MONGODB_URL: str = "mongodb://localhost:27017"
     DATABASE_NAME: str = "interview_ai"

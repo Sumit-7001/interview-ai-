@@ -14,6 +14,7 @@ from app.database import get_database
 from app.schemas.auth import (
     UserCreate,
     UserLogin,
+    GoogleLoginRequest,
     UserOut,
     Token,
     ForgotPasswordRequest,
@@ -24,6 +25,10 @@ from app.services.auth_service import (
     verify_password,
     create_access_token,
     get_current_user
+)
+from app.services.google_auth_service import (
+    GoogleAuthError,
+    verify_google_id_token,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -58,7 +63,7 @@ async def login(credentials: UserLogin):
     """Standard JSON-body login endpoint for frontend client calls."""
     db = get_database()
     user = await db["users"].find_one({"email": credentials.email.strip().lower()})
-    if not user or not await run_in_threadpool(verify_password, credentials.password, user["hashed_password"]):
+    if not user or not user.get("hashed_password") or not await run_in_threadpool(verify_password, credentials.password, user["hashed_password"]):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -74,7 +79,91 @@ async def login(credentials: UserLogin):
         "access_token": access_token, "token_type": "bearer",
         "user": UserOut(id=str(user["_id"]), email=user["email"],
                         first_name=user["first_name"], last_name=user["last_name"],
-                        created_at=user.get("created_at")),
+                        created_at=user.get("created_at"),
+                        picture=user.get("picture"),
+                        auth_provider=user.get("auth_provider", "password")),
+    }
+
+
+@router.get("/config")
+async def auth_config():
+    """Public authentication configuration for the frontend."""
+    client_id = (settings.GOOGLE_CLIENT_ID or "").strip()
+    return {
+        "google_enabled": bool(client_id),
+        "google_client_id": client_id or None,
+    }
+
+
+@router.post("/google", response_model=Token)
+async def google_login(payload: GoogleLoginRequest):
+    """Verify a Google ID token, create or link the user account, and issue a session JWT."""
+    client_id = (settings.GOOGLE_CLIENT_ID or "").strip()
+    if not client_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID in backend/.env.",
+        )
+
+    try:
+        profile = await verify_google_id_token(payload.credential, client_id)
+    except GoogleAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+
+    db = get_database()
+    await db["users"].create_index("email", unique=True)
+
+    user = await db["users"].find_one({"google_sub": profile["sub"]})
+    if not user:
+        user = await db["users"].find_one({"email": profile["email"]})
+        if user:
+            # Safely link Google to the existing verified email account (preserves password login).
+            updates = {"google_sub": profile["sub"]}
+            if profile["picture"] and not user.get("picture"):
+                updates["picture"] = profile["picture"]
+            await db["users"].update_one({"_id": user["_id"]}, {"$set": updates})
+            user.update(updates)
+        else:
+            now = datetime.utcnow()
+            doc = {
+                "email": profile["email"],
+                "first_name": profile["first_name"],
+                "last_name": profile["last_name"],
+                "hashed_password": None,
+                "google_sub": profile["sub"],
+                "auth_provider": "google",
+                "picture": profile["picture"],
+                "created_at": now,
+            }
+            try:
+                result = await db["users"].insert_one(doc)
+                user = await db["users"].find_one({"_id": result.inserted_id})
+            except DuplicateKeyError:
+                user = await db["users"].find_one({"email": profile["email"]})
+                if not user:
+                    raise HTTPException(status_code=409, detail="Account creation conflicted. Please try again.")
+                await db["users"].update_one({"_id": user["_id"]}, {"$set": {"google_sub": profile["sub"]}})
+                user["google_sub"] = profile["sub"]
+    elif profile["picture"] and user.get("picture") != profile["picture"]:
+        await db["users"].update_one({"_id": user["_id"]}, {"$set": {"picture": profile["picture"]}})
+        user["picture"] = profile["picture"]
+
+    access_token = create_access_token(
+        data={"sub": user["email"], "user_id": str(user["_id"]), "version": user.get("token_version", 0)}
+    )
+    await db["login_events"].insert_one({"user_id": user["_id"], "at": datetime.utcnow(), "provider": "google"})
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": UserOut(
+            id=str(user["_id"]),
+            email=user["email"],
+            first_name=user["first_name"],
+            last_name=user["last_name"],
+            created_at=user.get("created_at"),
+            picture=user.get("picture"),
+            auth_provider=user.get("auth_provider", "google"),
+        ),
     }
 
 @router.post("/login-swagger", response_model=Token, include_in_schema=False)

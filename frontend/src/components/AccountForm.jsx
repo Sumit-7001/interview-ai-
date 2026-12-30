@@ -25,7 +25,7 @@ export function Field({ label, type = 'text', autoComplete, value, onChange, pla
   );
 }
 
-export default function AccountForm({ signup = false, heading, description, submitText, onSubmit, pending, error, children }) {
+export default function AccountForm({ signup = false, heading, description, submitText, onSubmit, pending, error, footer, children }) {
   const { state } = useLocation();
   return (
     <main className="account-sky">
@@ -41,6 +41,7 @@ export default function AccountForm({ signup = false, heading, description, subm
             {!pending && <ArrowRight size={17}/>}
           </button>
         </form>
+        {footer}
         <p>
           {signup ? 'Already have an account? ' : 'New to InterviewAI? '}
           <Link state={state} to={signup ? '/login' : '/register'}>{signup ? 'Log in' : 'Create an account'}</Link>

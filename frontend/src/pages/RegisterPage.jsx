@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import AccountForm, { Field } from '../components/AccountForm';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import { useAuth } from '../context/AuthContext';
 import { useAlert } from '../context/AlertContext';
 
@@ -11,8 +12,23 @@ const RegisterPage = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
-  const { register } = useAuth();
+  const { register, googleLogin } = useAuth();
   const { toast } = useAlert();
+
+  const handleGoogleCredential = async (credential) => {
+    setFormError('');
+    setIsSubmitting(true);
+    try {
+      await googleLogin(credential);
+      toast.success('Signed in with Google! Welcome to InterviewAI.', 'Account Ready');
+    } catch (err) {
+      const msg = err.message || 'Google sign-in failed. Please try again.';
+      setFormError(msg);
+      toast.error(msg, 'Google Sign-In Failed');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -45,7 +61,20 @@ const RegisterPage = () => {
   };
 
   return (
-    <AccountForm signup onSubmit={handleSubmit} pending={isSubmitting} error={formError}>
+    <AccountForm
+      signup
+      onSubmit={handleSubmit}
+      pending={isSubmitting}
+      error={formError}
+      footer={(
+        <GoogleSignInButton
+          signup
+          disabled={isSubmitting}
+          onCredential={handleGoogleCredential}
+          onError={(msg) => setFormError(msg)}
+        />
+      )}
+    >
       <div className="account-names">
         <Field label="First name" autoComplete="given-name" value={firstName} onChange={setFirstName} />
         <Field label="Last name" autoComplete="family-name" value={lastName} onChange={setLastName} />

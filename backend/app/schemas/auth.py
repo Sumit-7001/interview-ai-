@@ -16,12 +16,17 @@ class UserLogin(BaseModel):
     email: str = Field(min_length=1, max_length=254)
     password: str
 
+class GoogleLoginRequest(BaseModel):
+    credential: str = Field(..., min_length=20, max_length=10000)
+
 class UserOut(BaseModel):
     id: str
     email: str
     first_name: str
     last_name: str
     created_at: Optional[datetime] = None
+    picture: Optional[str] = None
+    auth_provider: Optional[str] = None
 
     class Config:
         from_attributes = True
