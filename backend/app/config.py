@@ -21,6 +21,7 @@ class Settings(BaseSettings):
 
     # Google Sign-In (OAuth 2.0 Web Client ID from Google Cloud Console)
     GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
 
     # Database
     MONGODB_URL: str = "mongodb://localhost:27017"
